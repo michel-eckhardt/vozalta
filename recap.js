@@ -221,6 +221,58 @@ export function createRecaps(
       )
       .get(uid);
   }
+  async function deliver(email, mail, id) {
+    return request("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "api-key": key },
+      body: JSON.stringify({
+        sender: { name: "VozAlta", email: from },
+        to: [{ email }],
+        headers: { IdempotencyKey: id },
+        subject: mail.subject,
+        textContent: mail.textContent,
+        htmlContent: mail.htmlContent,
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+  }
+  async function sendTest(uid, mail) {
+    const recipient = db
+      .prepare("select email from contacts where uid=?")
+      .get(uid);
+    if (!ready || !recipient)
+      throw Object.assign(
+        Error("Confira o Brevo e entre novamente com o Google."),
+        { status: 409 },
+      );
+    const response = await deliver(recipient.email, mail, randomUUID()).catch(
+      () => null,
+    );
+    if (!response)
+      throw Object.assign(
+        Error(
+          "O Brevo não confirmou o envio. Consulte os registros antes de repetir.",
+        ),
+        { status: 502 },
+      );
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.messageId) {
+      const code = /^[a-z_]{1,45}$/.test(result.code)
+        ? result.code
+        : "sem confirmação";
+      throw Object.assign(
+        Error(
+          "Brevo (" +
+            response.status +
+            "): " +
+            code +
+            ". Consulte os registros de envio.",
+        ),
+        { status: 502 },
+      );
+    }
+    return { accepted: true };
+  }
   let busy = false;
   async function processNext() {
     if (busy || !ready) return;
@@ -236,17 +288,7 @@ export function createRecaps(
       const mail = renderRecap(JSON.parse(row.summary), row);
       let status = "pending";
       try {
-        const response = await request("https://api.brevo.com/v3/smtp/email", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "api-key": key },
-          body: JSON.stringify({
-            sender: { name: "VozAlta", email: from },
-            to: [{ email: row.email }],
-            headers: { IdempotencyKey: row.id },
-            ...mail,
-          }),
-          signal: AbortSignal.timeout(12000),
-        });
+        const response = await deliver(row.email, mail, row.id);
         const result = await response.json().catch(() => ({}));
         if (
           response.ok ||
@@ -278,5 +320,14 @@ export function createRecaps(
   function cleanup() {
     db.prepare("delete from recaps where closed<?").run(Date.now() - 86400000);
   }
-  return { contact, preview, close, processNext, cleanup, status, ready };
+  return {
+    contact,
+    preview,
+    close,
+    processNext,
+    cleanup,
+    status,
+    ready,
+    sendTest,
+  };
 }

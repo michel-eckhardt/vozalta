@@ -292,6 +292,7 @@ async function api(req, res, path) {
       hasEmail: user
         ? !!one("select 1 from contacts where uid=?", user.id)
         : false,
+      emailReady: !!user && recaps.ready,
       delivery: user ? recaps.status(user.id) : undefined,
 
       inviteOrigin: publicOrigin,
@@ -337,6 +338,30 @@ async function api(req, res, path) {
   }
   check(user, "Entre novamente.", 401);
   const uid = user.id;
+  if (path === "test-email") {
+    check(recaps.ready, "O envio não está configurado.", 409);
+    limit("test-email:" + uid, 1);
+    limit("test-email-global", 4);
+    const subject = "[Teste] VozAlta • Resumo da festa";
+    const htmlContent = files
+      .get("/resumo-exemplo")[0]
+      .toString()
+      .replace("RESUMO DA FESTA", "TESTE • RESUMO DA FESTA")
+      .replace(
+        "Você recebeu este resumo porque participou da festa.",
+        "Este é o teste que você solicitou no VozAlta.",
+      );
+    return recaps.sendTest(uid, {
+      subject,
+      htmlContent,
+      textContent:
+        "Teste solicitado pelo seu perfil no VozAlta. Os participantes e músicas são fictícios.\n" +
+        sample.textContent.replace(
+          / https:\/\/www.youtube.com\/watch\?v=\d+/g,
+          "",
+        ),
+    });
+  }
   if (path === "create") {
     limit("create" + uid, 8);
     return {
