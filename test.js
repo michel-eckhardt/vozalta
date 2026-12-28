@@ -12,12 +12,29 @@ process.env.TEST_DB = ":memory:";
 process.env.PORT = "0";
 process.env.HOST = "127.0.0.1";
 process.env.GOOGLE_CLIENT_ID = "";
-process.env.YOUTUBE_API_KEY = "";
+process.env.YOUTUBE_API_KEY = "test";
+const localFetch = globalThis.fetch;
+const calls = [];
+globalThis.fetch = async (url) => {
+  const route = new URL(url);
+  calls.push(route.pathname);
+  const id = route.searchParams.get("id") || { videoId: "TESTvideo01" };
+  return Response.json({
+    items: [
+      {
+        id,
+        status: { embeddable: true },
+        snippet: { title: "Teste", channelTitle: "Canal de teste" },
+      },
+    ],
+  });
+};
 const {
   default: server,
   rankVideos,
   startDisplay,
 } = await import("./server.js");
+globalThis.fetch = localFetch;
 test("Railway exige login, domínio e volume persistente", () => {
   const env = {
     RAILWAY_ENVIRONMENT_ID: "teste",
@@ -97,12 +114,27 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   await guest("join", { id, password: "4321" }, 403);
   await guest("join", { id, password: "1234" });
   const [song] = await guest("search", { id, query: "Teste" });
+  assert.deepEqual(await host("search", { id, query: " TESTE   karaokê " }), [
+    song,
+  ]);
+  assert.equal(calls.length, 1);
+  const [direct] = await host("link", {
+    id,
+    query: "https://youtu.be/TestVideo02?si=abc",
+  });
+  assert.equal(direct.video, "TestVideo02");
+  assert.equal(calls[1], "/youtube/v3/videos");
+  await guest(
+    "link",
+    { id, query: "https://example.org/watch?v=TestVideo02" },
+    400,
+  );
   await Promise.all([
     guest("add", { id, ...song }),
     guest("add", { id, ...song }),
   ]);
   await guest("add", { id, ...song }, 409);
-  await host("add", { id, ...song });
+  await host("add", { id, ...direct });
   const { queue } = await host("room", { id });
   assert.equal(queue.length, 3);
   assert.equal(queue[0].name, "José");
@@ -110,6 +142,7 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   await guest("skip", first, 403);
   await host("skip", first);
   await host("skip", first);
+  assert.deepEqual(await guest("history", { id }), []);
   assert.equal((await guest("room", { id })).queue.length, 2);
   await guest("add", { id, ...song });
   for (let i = 0; i < 5; i++) await host("add", { id, ...song });
@@ -158,6 +191,8 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   const next = await tv("ended", { token, song: view.song.id });
   assert.equal(next.song.name, "Maria");
   assert.deepEqual(await tv("ended", { token, song: view.song.id }), next);
+  assert.deepEqual(await host("history", { id }), []);
+  assert.equal((await guest("history", { id }))[0].video, song.video);
   await guest("close", { id }, 403);
   const pending = await host("tv-link", { id });
   await host("close", { id });
@@ -165,6 +200,14 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   await tv("display", { token }, 404);
   await tv("qr", { token }, 404);
   await guest("room", { id }, 404);
+  const other = await guest("create", {
+    name: "Outra festa",
+    password: "1234",
+  });
+  const [again] = await guest("history", other);
+  await guest("add", { ...other, ...again });
+  assert.equal((await guest("room", other)).queue[0].video, song.video);
+  assert.equal(calls.length, 2);
 });
 
 import vm from "node:vm";
@@ -266,4 +309,101 @@ test("telão anuncia cantor por 10 segundos e passa ao próximo vídeo", async (
   assert.equal(nodes["#cue"].hidden, false);
   assert.equal(nodes["#inviteCard"].hidden, false);
   assert.equal(nodes["#crowd"].paused, true);
+});
+
+import { DatabaseSync } from "node:sqlite";
+import { createCatalog, videoId } from "./youtube.js";
+test("cache compartilhado persiste por 24h e consolida buscas simultâneas", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let n = 0;
+  const request = async () => {
+    n++;
+    return Response.json({
+      items: [
+        {
+          id: { videoId: "sample12345" },
+          snippet: { title: "Título", channelTitle: "Ateliê" },
+        },
+      ],
+    });
+  };
+  const first = createCatalog(db, "test", request);
+  const [a, b] = await Promise.all([
+    first.search("  Minha Música "),
+    first.search("minha  música karaoke"),
+  ]);
+  assert.deepEqual(a, b);
+  assert.equal(n, 1);
+  const second = createCatalog(db, "test", request);
+  assert.deepEqual(await second.search("Minha Música KARAOKÊ"), a);
+  assert.equal(n, 1);
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 86400001;
+    await second.search("Minha Música");
+    assert.equal(n, 2);
+  } finally {
+    Date.now = now;
+  }
+});
+test("links do YouTube e recusa de vídeos privados ou bloqueados", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const id = "a_B-1234567";
+  for (const path of [
+    "youtu.be/" + id,
+    "https://music.youtube.com/watch?v=" + id + "&list=abc",
+    "https://www.youtube.com/shorts/" + id,
+    "https://m.youtube.com/watch?v=" + id,
+    "https://youtube.com/live/" + id,
+  ]) {
+    assert.equal(videoId(path), id);
+  }
+  for (const path of [
+    "https://youtube.com.evil.test/watch?v=" + id,
+    "https://youtube.com/playlist?list=" + id,
+    "https://youtu.be/xx",
+  ]) {
+    assert.throws(() => videoId(path));
+  }
+  for (const status of [
+    { embeddable: false },
+    { embeddable: true, privacyStatus: "private" },
+  ]) {
+    const catalog = createCatalog(db, "test", async () =>
+      Response.json({
+        items: [{ id, status, snippet: { title: "Indisponível" } }],
+      }),
+    );
+    await assert.rejects(catalog.link("youtu.be/" + id), /indisponível/);
+    assert.equal(catalog.video(id), null);
+  }
+});
+test("falha de busca não é armazenada nem impede adicionar por link", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let searches = 0;
+  const catalog = createCatalog(db, "test", async (url) => {
+    if (url.includes("/search?")) {
+      searches++;
+      return new Response(null, { status: 403 });
+    }
+    return Response.json({
+      items: [
+        {
+          id: "sample12345",
+          status: { embeddable: true },
+          snippet: { title: "Título" },
+        },
+      ],
+    });
+  });
+  await assert.rejects(catalog.search("teste"), /link/);
+  await assert.rejects(catalog.search("teste"), /link/);
+  assert.equal(searches, 2);
+  assert.equal(
+    (await catalog.link("https://youtu.be/sample12345"))[0].title,
+    "Título",
+  );
 });

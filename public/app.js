@@ -245,11 +245,20 @@ async function route() {
  <div class="sectionHead"><h2>${esc(chosen.name)}</h2><div class="actions"><button class="outline" onclick="invite()">${icon("link")} Copiar convite</button><div id="end"></div></div></div>
  <div class="columns"><div class="panel">
  <div id="now"></div>
- <h3>Buscar no YouTube</h3>
- <form class="meta" id="search"><input class="grow" placeholder="Artista ou música" required minlength="2" maxlength="100"><button class="primary" aria-label="Buscar">${icon("search")}</button></form>
- <div id="hits"></div></div>
+ <h3>Escolher música</h3>
+ <div class="songOptions" role="group" aria-label="Escolher música">
+ <button data-mode="search" aria-pressed="true">${icon("search")}Buscar</button>
+ <button data-mode="link" aria-pressed="false">${icon("link")}Colar link</button>
+ <button data-mode="history" aria-pressed="false">${icon("history")}Histórico</button>
+ </div>
+ <form class="meta" id="search"><input class="grow" aria-label="Artista ou música" placeholder="Artista ou música" required minlength="2" maxlength="2048"><button class="primary" aria-label="Buscar">${icon("search")}</button></form>
+ <div class="muted" id="songHint">Busque no YouTube por artista ou música.</div>
+ <div id="hits" aria-live="polite"></div></div>
  <div class="panel"><h3>Fila de músicas</h3><p class="muted" id="usage"></p><div id="queue"></div></div></div>`;
   $("#search").onsubmit = search;
+  document
+    .querySelectorAll(".songOptions button")
+    .forEach((btn) => (btn.onclick = () => selectMode(btn.dataset.mode)));
   icons();
   await sync();
 }
@@ -284,15 +293,62 @@ function title(s) {
       .replaceAll("&quot;", '"'),
   );
 }
-async function search(e) {
+let lookupVersion = 0;
+function selectMode(mode) {
+  lookupVersion++;
+  document
+    .querySelectorAll(".songOptions button")
+    .forEach((btn) =>
+      btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode)),
+    );
+  const input = $("#search input"),
+    button = $("#search button");
+  $("#search").hidden = mode === "history";
+  $("#hits").replaceChildren();
+  input.value = "";
+  input.inputMode = mode === "link" ? "url" : "text";
+  input.placeholder =
+    mode === "link" ? "Cole o link do YouTube" : "Artista ou música";
+  input.setAttribute("aria-label", input.placeholder);
+  button.disabled = false;
+  button.innerHTML = icon(mode === "link" ? "arrow-right" : "search");
+  button.setAttribute(
+    "aria-label",
+    mode === "link" ? "Verificar link" : "Buscar",
+  );
+  $("#songHint").textContent = {
+    search: "Busque no YouTube por artista ou música.",
+    link: "Cole o endereço de um vídeo do YouTube e confira o resultado antes de adicionar.",
+    history:
+      "Suas últimas 50 músicas concluídas, incluindo as de outras festas.",
+  }[mode];
+  icons();
+  if (mode === "history") return lookup(mode);
+  input.focus();
+}
+function search(e) {
   e.preventDefault();
-  const container = $("#hits"),
+  const query = $("#search input").value.trim();
+  const mode = $('.songOptions [aria-pressed="true"]').dataset.mode;
+  const url = /^(?:https?:\/\/|(?:[\w-]+\.)*youtu(?:be\.com|\.be)\/)/i.test(
+    query,
+  );
+  return lookup(url ? "link" : mode, query);
+}
+async function lookup(mode, query) {
+  const version = ++lookupVersion,
+    container = $("#hits"),
     btn = $("#search button");
   btn.disabled = true;
-  container.textContent = "Buscando…";
+  container.textContent =
+    mode === "history"
+      ? "Carregando histórico…"
+      : mode === "link"
+        ? "Verificando vídeo…"
+        : "Buscando…";
   try {
-    const data = await api("search", { id, query: $("#search input").value });
-    if (!container.isConnected) return;
+    const data = await api(mode, { id, query });
+    if (!container.isConnected || version !== lookupVersion) return;
     hits = data;
     container.innerHTML =
       data
@@ -301,15 +357,18 @@ async function search(e) {
             s,
             i,
           ) => `<div class="row">${s.video === "sample" ? "" : `<img class="thumb" alt="" src="https://i.ytimg.com/vi/${esc(s.video)}/default.jpg">`}
-   <div class="grow">${title(s)}<div class="muted ${s.preferred ? "preferred" : ""}">${s.preferred ? "★ " : ""}${esc(s.channelTitle || "Demonstração sem reprodução")}</div></div>
+   <div class="grow">${title(s)}<div class="muted ${s.preferred ? "preferred" : ""}">${s.preferred ? "★ " : ""}${esc(s.channelTitle || "Demonstração sem reprodução")}</div>${s.played ? '<div class="muted">' + new Date(s.played).toLocaleDateString("pt-BR") + "</div>" : ""}</div>
    <button class="primary" aria-label="Adicionar à fila" onclick="add(${i},this)">${icon("plus")}</button></div>`,
         )
-        .join("") || "Nenhuma música encontrada.";
+        .join("") ||
+      (mode === "history"
+        ? "Nenhuma música disponível. Seu histórico começa quando um vídeo toca até o fim."
+        : "Nenhuma música encontrada.");
     icons();
   } catch (e) {
-    container.textContent = e.message;
+    if (version === lookupVersion) container.textContent = e.message;
   } finally {
-    btn.disabled = false;
+    if (version === lookupVersion) btn.disabled = false;
   }
 }
 async function add(i, btn) {

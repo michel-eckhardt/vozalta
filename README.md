@@ -55,3 +55,11 @@ A porta TV_PORT opcional é exclusiva do player. Sem endereço HTTPS configurado
 Abra **Conectar TV** na página inicial ou acesse `/tv` e salve esse endereço nos favoritos antes de conectar. No celular do anfitrião, abra o grupo e toque em **Telão**. Digite os seis números na TV e escolha **Conectar TV**. O código é privado, funciona uma vez e vale cinco minutos. Gerar um novo código invalida o anterior. A senha do grupo continua separada.
 
 Em **Usar o link direto**, o anfitrião também pode abrir o player no computador ou copiar o endereço privado. Gerar um novo código não desconecta uma TV já vinculada. Ao encerrar o grupo, todos os links e códigos dele deixam de funcionar.
+
+## Escolher música
+
+- **Buscar** compartilha os resultados por 24 horas entre todos os grupos no mesmo banco. Maiúsculas, espaços repetidos e o sufixo karaoke são normalizados. Buscas simultâneas iguais compartilham a consulta ao YouTube. Erros não entram no cache.
+- **Colar link** aceita vídeos individuais do YouTube, inclusive links encurtados youtu.be e Shorts. Confira a prévia e toque em +. O servidor extrai o identificador e consulta apenas a API do YouTube. O campo de busca também reconhece URLs.
+- **Histórico** reúne os últimos 50 vídeos distintos que cada conta pediu e que o telão terminou de reproduzir, mesmo após o encerramento do grupo. O histórico começa com esta atualização. Músicas puladas ou ainda na fila ficam de fora. O banco registra a conta, o ID do vídeo e o horário. Os convidados continuam limitados a duas músicas na fila.
+
+Links e histórico reutilizam os dados em cache ou consultam videos.list, sem consumir chamadas de search.list. Essas consultas dependem da cota geral da API. A disponibilidade do vídeo pode mudar entre a consulta e a reprodução.

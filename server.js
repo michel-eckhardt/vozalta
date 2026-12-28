@@ -11,6 +11,8 @@ import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { OAuth2Client } from "google-auth-library";
 import QRCode from "qrcode";
+import { createCatalog } from "./youtube.js";
+export { rankVideos } from "./youtube.js";
 import { serverConfig } from "./config.js";
 
 const { GOOGLE_CLIENT_ID: clientId, YOUTUBE_API_KEY: key } = process.env;
@@ -100,27 +102,38 @@ for (const f of ["dm-sans", "bricolage-grotesque"])
     "font/woff2",
   );
 const google = new OAuth2Client(clientId);
-const singKing = "UCwTRjvjVge51X-ILJ4i22ew";
-export function rankVideos(items) {
-  return items
-    .map(({ id, snippet }) => ({
-      video: id.videoId,
-      title: snippet.title,
-      channelTitle: snippet.channelTitle,
-      preferred: snippet.channelId === singKing,
-    }))
-    .sort((a, b) => Number(b.preferred) - Number(a.preferred))
-    .slice(0, 10);
+const catalog = createCatalog(db, key);
+db.exec(
+  "create table if not exists history(uid text references users,video text,played integer not null,primary key(uid,video))",
+);
+function advance(id, song, completed = false) {
+  db.exec("begin");
+  try {
+    const current = one(
+      "delete from songs where id=? and id=(select min(id) from songs where room=?) returning uid,video",
+      song,
+      id,
+    );
+    if (completed && current && current.video !== "sample") {
+      run(
+        "insert or replace into history values(?,?,?)",
+        current.uid,
+        current.video,
+        Date.now(),
+      );
+      run(
+        "delete from history where uid=? and rowid not in (select rowid from history where uid=? order by played desc,rowid desc limit 50)",
+        current.uid,
+        current.uid,
+      );
+    }
+    db.exec("commit");
+  } catch (e) {
+    db.exec("rollback");
+    throw e;
+  }
 }
-function advance(id, song) {
-  run(
-    "delete from songs where id=? and id=(select min(id) from songs where room=?)",
-    song,
-    id,
-  );
-}
-const limits = new Map(),
-  results = new Map();
+const limits = new Map();
 function check(ok, message = "Acesso negado.", status = 403) {
   if (!ok) throw Object.assign(Error(message), { status });
 }
@@ -138,8 +151,8 @@ function limit(id, max) {
   check(++bucket.count <= max, "Muitas tentativas. Aguarde um minuto.", 429);
 }
 setInterval(() => {
-  for (const cache of [limits, results])
-    for (const [id, v] of cache) if (v.end < Date.now()) cache.delete(id);
+  catalog.cleanup();
+  for (const [id, v] of limits) if (v.end < Date.now()) limits.delete(id);
   run("delete from sessions where expiry<?", Date.now());
 }, 60000).unref();
 async function api(req, res, path) {
@@ -254,7 +267,7 @@ async function api(req, res, path) {
       });
       return { image, local: false };
     }
-    if (path === "ended") advance(display.room, b.song);
+    if (path === "ended") advance(display.room, b.song, true);
     return {
       song:
         one(
@@ -327,6 +340,24 @@ async function api(req, res, path) {
     advance(id, b.song);
     return {};
   }
+  if (path === "history") {
+    limit("history" + uid, 30);
+    const rows = all(
+      "select video,played from history where uid=? order by played desc limit 50",
+      uid,
+    );
+    if (!key || !rows.length) return [];
+    const songs = await catalog.lookup(rows.map((r) => r.video));
+    return songs.map((song) => ({
+      ...song,
+      played: rows.find((r) => r.video === song.video).played,
+    }));
+  }
+  if (path === "link") {
+    limit("link" + uid, 20);
+    check(key, "Configure a chave do YouTube para verificar links.", 503);
+    return catalog.link(clean(b.query, 3, 2048));
+  }
   if (path === "search") {
     const q = clean(b.query, 2, 100);
     if (!key) {
@@ -334,36 +365,13 @@ async function api(req, res, path) {
       return [{ video: "sample", title: q + " • Karaokê (simulação)" }];
     }
     limit("search" + uid, 12);
-    const params = new URLSearchParams({
-      part: "snippet",
-      type: "video",
-      videoEmbeddable: "true",
-      videoSyndicated: "true",
-      maxResults: 50,
-      q: /\bkaraok[eê]\b/i.test(q) ? q : q + " karaoke",
-    });
-    const response = await fetch(
-      "https://www.googleapis.com/youtube/v3/search?" + params,
-      {
-        headers: { "X-Goog-Api-Key": key },
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    check(
-      response.ok,
-      "Busca indisponível. Confira a chave e a cota do YouTube.",
-      503,
-    );
-    const videos = rankVideos((await response.json()).items);
-    for (const { video, title } of videos)
-      results.set(video, { title, end: Date.now() + 1800000 });
-    return videos;
+    return catalog.search(q);
   }
   check(path === "add");
   const title =
     demo && !key && b.video === "sample"
       ? clean(b.title, 2, 150)
-      : results.get(b.video)?.title;
+      : catalog.video(b.video)?.title;
   check(title, "Pesquise a música novamente.", 400);
   check(
     host ||

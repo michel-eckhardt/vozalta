@@ -720,3 +720,63 @@ iframe {
     font-size: 21px;
   }
 }
+
+#search[hidden] {
+  display: none;
+}
+.songOptions {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  margin: 16px 0;
+  background: #f2f0ea;
+}
+.songOptions button {
+  flex: 1;
+  padding: 12px 2px;
+  border-radius: 10px;
+  font-size: 14px;
+  gap: 6px;
+  white-space: nowrap;
+}
+.songOptions button[aria-pressed="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+.songOptions svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+#hits:not(:empty) {
+  margin-top: 16px;
+}
+#hits .row {
+  font-weight: 600;
+}
+#hits .muted {
+  font-size: 13px;
+  margin-top: 4px;
+}
+#hits .thumb {
+  aspect-ratio: 4/3;
+  object-fit: cover;
+}
+.columns .panel {
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .songOptions button {
+    flex-direction: column;
+    font-size: 13px;
+    padding: 8px 2px;
+  }
+  .songOptions svg.lucide {
+    width: 19px;
+    height: 19px;
+  }
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
