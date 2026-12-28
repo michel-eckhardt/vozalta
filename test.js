@@ -487,34 +487,3 @@ test("resumos individuais, fila persistente, retentativa e privacidade", async (
   );
   assert.equal(db.prepare("select summary from recaps").get().summary, null);
 });
-test("teste de e-mail usa só o endereço verificado e exige o aceite do Brevo", async (t) => {
-  const db = new DatabaseSync(":memory:");
-  t.after(() => db.close());
-  db.exec(
-    "create table users(id text primary key); create table rooms(id text primary key); insert into users values('a'),('b')",
-  );
-  const calls = [];
-  const mock = async (url, opts) => {
-    calls.push(JSON.parse(opts.body));
-    return calls.length === 1
-      ? Response.json({ messageId: "teste" }, { status: 201 })
-      : Response.json({ code: "unauthorized" }, { status: 401 });
-  };
-  const service = createRecaps(
-    db,
-    { BREVO_API_KEY: "test", EMAIL_FROM: "sender@example.com" },
-    mock,
-  );
-  const mail = {
-    subject: "Teste",
-    textContent: "Modelo",
-    htmlContent: "<b>Modelo</b>",
-    to: [{ email: "other@example.com" }],
-  };
-  await assert.rejects(service.sendTest("b", mail), /Google/);
-  service.contact("a", "user@example.com");
-  assert.deepEqual(await service.sendTest("a", mail), { accepted: true });
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].to, [{ email: "user@example.com" }]);
-  await assert.rejects(service.sendTest("a", mail), /401/);
-});

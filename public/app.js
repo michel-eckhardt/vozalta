@@ -127,8 +127,8 @@ function script(src) {
     s.onerror = () => fail(Error("Não foi possível carregar o serviço."));
   });
 }
-async function login(next, refresh = false) {
-  if (state.user && !refresh) return next?.();
+async function login(next) {
+  if (state.user) return next?.();
   async function finish(data) {
     await api("login", data);
     modal.close();
@@ -159,30 +159,10 @@ async function login(next, refresh = false) {
   });
 }
 function profile() {
-  const test = state.hasEmail
-    ? '<button class="primary" onclick="testMail(this)">Enviar teste ao meu e-mail</button><p role="status" class="muted" id="mailResult">Apenas você receberá um resumo com dados fictícios.</p>'
-    : '<button class="primary" onclick="login(profile,true)">Confirmar e-mail com o Google</button><p class="muted">Confirme sua conta para testar o resumo da festa.</p>';
   show(
     state.user.name,
-    (state.emailReady
-      ? test
-      : state.demo
-        ? ""
-        : '<p class="muted">Envio de e-mails não configurado.</p>') +
-      '<button class="outline" onclick="logout()">Sair da conta</button>',
+    '<button class="outline" onclick="logout()">Sair da conta</button>',
   );
-}
-async function testMail(button) {
-  const status = $("#mailResult");
-  button.disabled = true;
-  status.textContent = "Enviando…";
-  try {
-    await api("test-email");
-    status.textContent =
-      "Teste aceito pelo Brevo. Confira sua caixa de entrada e o spam.";
-  } catch (e) {
-    status.textContent = e.message;
-  }
 }
 async function logout() {
   await api("logout");
