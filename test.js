@@ -142,6 +142,8 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   await guest("skip", first, 403);
   await host("skip", first);
   await host("skip", first);
+  assert.equal((await host("recap", { id })).total, 0);
+  await guest("recap", { id }, 403);
   assert.deepEqual(await guest("history", { id }), []);
   assert.equal((await guest("room", { id })).queue.length, 2);
   await guest("add", { id, ...song });
@@ -191,6 +193,10 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   const next = await tv("ended", { token, song: view.song.id });
   assert.equal(next.song.name, "Maria");
   assert.deepEqual(await tv("ended", { token, song: view.song.id }), next);
+  const recap = await host("recap", { id });
+  assert.equal(recap.total, 1);
+  assert.match(recap.html, /José/);
+  await host("close", { id, send: true }, 409);
   assert.deepEqual(await host("history", { id }), []);
   assert.equal((await guest("history", { id }))[0].video, song.video);
   await guest("close", { id }, 403);
@@ -406,4 +412,78 @@ test("falha de busca não é armazenada nem impede adicionar por link", async (t
     (await catalog.link("https://youtu.be/sample12345"))[0].title,
     "Título",
   );
+});
+
+import { createRecaps, renderRecap, summarize } from "./recap.js";
+test("pódio com empates, bis e HTML seguro", () => {
+  const plays = ["a", "b", "a", "b", "c"].map((uid, i) => ({
+    uid,
+    name: uid + " <Teste>",
+    title: "Faixa &amp; " + i,
+    video: i < 2 ? "video1" : "video" + i,
+  }));
+  const stats = summarize(plays);
+  assert.deepEqual(
+    stats.rank.map((v) => v.position),
+    [1, 1, 3],
+  );
+  assert.equal(stats.repeat.count, 2);
+  const mail = renderRecap(
+    { room: "<script>festa</script>", people: 4, plays, closed: Date.now() },
+    { uid: "b", name: "Beatriz" },
+  );
+  assert.match(mail.htmlContent, /Beatriz, você cantou 2 músicas/);
+  assert.doesNotMatch(mail.htmlContent, /<script>|<Teste>/);
+  assert.match(mail.textContent, /Teve bis/);
+});
+test("resumos individuais, fila persistente, retentativa e privacidade", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`pragma foreign_keys=on;
+ create table rooms(id text primary key);
+ create table users(id text primary key,name text);
+ create table members(uid text,room text);
+ insert into rooms values('sala');
+ insert into users values('a','Ana'),('b','Beto'),('c','Cris');
+ insert into members values('a','sala'),('b','sala'),('c','sala');`);
+  const sent = [];
+  const cfg = { EMAIL_FROM: "festa@example.org", BREVO_API_KEY: "fake" };
+  const mock = async (url, opts) => {
+    assert.equal(url, "https://api.brevo.com/v3/smtp/email");
+    sent.push(JSON.parse(opts.body));
+    return Response.json({}, { status: sent.length === 1 ? 429 : 201 });
+  };
+  const service = createRecaps(db, cfg, mock);
+  const room = { id: "sala", owner: "a", name: "Festa" };
+  service.contact("a", "ana@example.org");
+  service.contact("b", "beto@example.org");
+  assert.throws(() => service.close(room, true), /indisponível/);
+  db.exec(
+    "insert into performances(room,uid,video,title) values('sala','a','video1','Teste')",
+  );
+  const preview = service.preview(room);
+  assert.equal(preview.eligible, 2);
+  assert.equal(preview.people, 3);
+  assert.doesNotMatch(JSON.stringify(preview), /@example/);
+  assert.equal(service.close(room, true).queued, 2);
+  assert.equal(db.prepare("select count(*) n from performances").get().n, 0);
+  await service.processNext();
+  const restarted = createRecaps(db, cfg, mock);
+  await restarted.processNext();
+  db.exec("update deliveries set due=0");
+  await restarted.processNext();
+  await restarted.processNext();
+  assert.equal(sent.length, 3);
+  assert.equal(sent[0].headers.IdempotencyKey, sent[2].headers.IdempotencyKey);
+  assert.notEqual(sent[0].to[0].email, sent[1].to[0].email);
+  assert.ok(sent.every((x) => x.to.length === 1 && !x.cc && !x.bcc));
+  assert.equal(service.status("a").accepted, 2);
+  assert.equal(service.status("b"), undefined);
+  assert.equal(
+    db
+      .prepare("select count(*) n from deliveries where email is not null")
+      .get().n,
+    0,
+  );
+  assert.equal(db.prepare("select summary from recaps").get().summary, null);
 });

@@ -63,3 +63,11 @@ Em **Usar o link direto**, o anfitrião também pode abrir o player no computado
 - **Histórico** reúne os últimos 50 vídeos distintos que cada conta pediu e que o telão terminou de reproduzir, mesmo após o encerramento do grupo. O histórico começa com esta atualização. Músicas puladas ou ainda na fila ficam de fora. O banco registra a conta, o ID do vídeo e o horário. Os convidados continuam limitados a duas músicas na fila.
 
 Links e histórico reutilizam os dados em cache ou consultam videos.list, sem consumir chamadas de search.list. Essas consultas dependem da cota geral da API. A disponibilidade do vídeo pode mudar entre a consulta e a reprodução.
+
+## Resumo da festa por e-mail
+
+Abra `/resumo-exemplo` para ver o modelo com dados fictícios. Em produção, configure o [Brevo](https://www.brevo.com/) para envios transacionais, valide um remetente e crie uma chave de API. No Railway, adicione `BREVO_API_KEY` e `EMAIL_FROM` (somente o endereço verificado, sem nome ou sinais de menor e maior). Aplique as mudanças. Nunca envie as chaves ao GitHub. O envio fica desativado em demonstração ou sem ambas as variáveis.
+
+A partir do próximo login, o servidor registra o e-mail verificado do Google em uma tabela privada. Quem já estava conectado deve sair e entrar novamente. Ao escolher **Encerrar grupo**, o anfitrião vê uma prévia personalizada, a cobertura de endereços e as opções de encerrar com ou sem envio. Cada participante com e-mail verificado recebe uma mensagem separada, inclusive o anfitrião e quem ficou na plateia. O Brevo recebe o endereço individual e o conteúdo do resumo (nomes e pedidos). O app não divulga os endereços ao grupo.
+
+O ranking usa os pedidos concluídos pelo telão após esta atualização, com repetições e empates. Músicas puladas ou pendentes não contam. A data exibida é a do encerramento no horário de Brasília. O fechamento e o registro de envios acontecem na mesma transação. A fila SQLite permanece após reinícios. Falhas transitórias têm até três novas tentativas com a mesma chave de idempotência. O painel do anfitrião mostra o aceite pelo Brevo, não a chegada à caixa de entrada. Confira falhas e entregas nos registros transacionais do Brevo. As cópias de endereços e do repertório na fila são removidas ao concluir o processamento, e o status expira em 24 horas. O cadastro e o histórico pessoal permanecem.

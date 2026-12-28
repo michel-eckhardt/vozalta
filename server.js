@@ -14,6 +14,7 @@ import QRCode from "qrcode";
 import { createCatalog } from "./youtube.js";
 export { rankVideos } from "./youtube.js";
 import { serverConfig } from "./config.js";
+import { createRecaps, renderRecap } from "./recap.js";
 
 const { GOOGLE_CLIENT_ID: clientId, YOUTUBE_API_KEY: key } = process.env;
 const { HOST, PORT, database, demo, publicOrigin, railway } = serverConfig(
@@ -81,6 +82,39 @@ function asset(url, path, type) {
   files.set(url, [readFileSync(path), type]);
 }
 asset("/", "public/index.html", "text/html; charset=utf-8");
+const examplePeople = ["Ana Costa", "Pedro Alves", "Bia Lima"];
+const exampleTracks = [
+  "Noite de sábado",
+  "Até o sol nascer",
+  "Luzes na varanda",
+  "Só mais uma",
+  "Café da manhã",
+];
+const sample = renderRecap(
+  {
+    room: "Karaokê da galera",
+    people: 8,
+    closed: Date.UTC(2026, 11, 19, 22),
+    plays: [0, 1, 2, 0, 1, 0].map((uid, i) => ({
+      uid,
+      name: examplePeople[uid],
+      video: String(i % 5),
+      title: exampleTracks[i % 5],
+    })),
+  },
+  { uid: 0, name: examplePeople[0] },
+);
+files.set("/resumo-exemplo", [
+  Buffer.from(
+    sample.htmlContent
+      .replaceAll(/href="https:\/\/www.youtube.com\/watch\?v=\d+"/g, "")
+      .replace(
+        "Toque no título para rever no YouTube.",
+        "Prévia ilustrativa com músicas e participantes fictícios.",
+      ),
+  ),
+  "text/html; charset=utf-8",
+]);
 asset("/tv", "public/tv.html", "text/html; charset=utf-8");
 asset("/tv.js", "public/tv.js", "text/javascript");
 asset("/plateia.wav", "public/plateia.wav", "audio/wav");
@@ -103,6 +137,16 @@ for (const f of ["dm-sans", "bricolage-grotesque"])
   );
 const google = new OAuth2Client(clientId);
 const catalog = createCatalog(db, key);
+const recaps = createRecaps(db, demo ? {} : process.env);
+recaps.cleanup();
+if (recaps.ready)
+  setInterval(
+    () =>
+      recaps
+        .processNext()
+        .catch(() => console.error("Falha na fila de resumos.")),
+    500,
+  ).unref();
 db.exec(
   "create table if not exists history(uid text references users,video text,played integer not null,primary key(uid,video))",
 );
@@ -110,11 +154,18 @@ function advance(id, song, completed = false) {
   db.exec("begin");
   try {
     const current = one(
-      "delete from songs where id=? and id=(select min(id) from songs where room=?) returning uid,video",
+      "delete from songs where id=? and id=(select min(id) from songs where room=?) returning uid,video,title",
       song,
       id,
     );
     if (completed && current && current.video !== "sample") {
+      run(
+        "insert into performances(room,uid,video,title) values(?,?,?,?)",
+        id,
+        current.uid,
+        current.video,
+        current.title,
+      );
       run(
         "insert or replace into history values(?,?,?)",
         current.uid,
@@ -152,6 +203,7 @@ function limit(id, max) {
 }
 setInterval(() => {
   catalog.cleanup();
+  recaps.cleanup();
   for (const [id, v] of limits) if (v.end < Date.now()) limits.delete(id);
   run("delete from sessions where expiry<?", Date.now());
 }, 60000).unref();
@@ -203,6 +255,7 @@ async function api(req, res, path) {
     limit(req.socket.remoteAddress + "login", 40);
     let id = randomUUID(),
       photo = "",
+      email,
       name;
     if (demo) name = clean(b.name, 2, 40);
     else {
@@ -214,6 +267,7 @@ async function api(req, res, path) {
       id = p.sub;
       name = p.name || p.given_name || "Cantor";
       photo = p.picture || "";
+      if (p.email_verified === true) email = p.email;
     }
     run(
       "insert into users values(?,?,?) on conflict(id) do update set name=excluded.name,photo=excluded.photo",
@@ -221,6 +275,7 @@ async function api(req, res, path) {
       name,
       photo,
     );
+    recaps.contact(id, email);
     const sid = randomUUID();
     run("insert into sessions values(?,?,?)", sid, id, Date.now() + 604800000);
     cookie(sid, 604800);
@@ -234,6 +289,10 @@ async function api(req, res, path) {
   if (path === "home")
     return {
       user,
+      hasEmail: user
+        ? !!one("select 1 from contacts where uid=?", user.id)
+        : false,
+      delivery: user ? recaps.status(user.id) : undefined,
 
       inviteOrigin: publicOrigin,
       clientId,
@@ -330,10 +389,17 @@ async function api(req, res, path) {
         id,
       ),
     };
+  if (path === "recap") {
+    check(host);
+    return recaps.preview(room);
+  }
   if (path === "close") {
     check(host);
-    run("delete from rooms where id=?", id);
-    return {};
+    return recaps.close(room, b.send === true, {
+      total: b.total,
+      eligible: b.eligible,
+      people: b.people,
+    });
   }
   if (path === "skip") {
     check(host);

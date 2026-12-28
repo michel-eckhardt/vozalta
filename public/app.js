@@ -39,12 +39,16 @@ function show(title, html, submit) {
   if (submit)
     $("dialog form").onsubmit = async (e) => {
       e.preventDefault();
-      const btn = e.target.querySelector(".primary");
-      btn.disabled = true;
+      const fields = Object.fromEntries(new FormData(e.target));
+      if (e.submitter?.name) fields[e.submitter.name] = e.submitter.value;
+      const buttons = e.target.querySelectorAll(
+        "button[type=submit],button:not([type])",
+      );
+      buttons.forEach((btn) => (btn.disabled = true));
       try {
-        await submit(Object.fromEntries(new FormData(e.target)));
+        await submit(fields);
       } finally {
-        btn.disabled = false;
+        buttons.forEach((btn) => (btn.disabled = false));
       }
     };
   icons();
@@ -195,7 +199,7 @@ function enter(key) {
   }
   show(
     r.name,
-    `<form>${password}<button class="primary">Entrar no grupo</button></form>${state.demo ? " <small>Grupos de exemplo usam a senha 1234.</small>" : ""}`,
+    `<form>${password}<button class="primary">Entrar no grupo</button></form>${state.demo ? " <small>Grupos de exemplo usam a senha 1234.</small>" : "<p class='muted'>No fim da festa, o anfitrião pode enviar um resumo com nomes e músicas ao e-mail do Google de cada participante.</p>"}`,
     async (data) => {
       await api("join", { ...data, id: key });
       modal.close();
@@ -229,6 +233,7 @@ async function route() {
   $("#home").hidden = !!id;
   $("#pairShortcut").hidden = !!id;
   $("#stage").hidden = !id;
+  deliveryNotice();
   window.scrollTo(0, 0);
   if (!id) {
     cards();
@@ -243,6 +248,7 @@ async function route() {
   $("#stage").innerHTML =
     `<button onclick="location.hash=''">${icon("arrow-left")} Grupos</button>
  <div class="sectionHead"><h2>${esc(chosen.name)}</h2><div class="actions"><button class="outline" onclick="invite()">${icon("link")} Copiar convite</button><div id="end"></div></div></div>
+ ${!data.demo && !data.hasEmail ? '<p class="mailNotice">Para receber o resumo da festa, saia da conta e entre novamente com o Google.</p>' : ""}
  <div class="columns"><div class="panel">
  <div id="now"></div>
  <h3>Escolher música</h3>
@@ -274,15 +280,48 @@ async function invite() {
     );
   }
 }
-function closeGroup() {
+function deliveryNotice() {
+  const d = state.delivery;
+  const el = $("#mailStatus");
+  el.hidden = !d;
+  if (!d) return;
+  const pending = d.total - d.accepted - d.failed;
+  el.textContent =
+    `Último resumo da festa • ${d.accepted} de ${d.total} envios aceitos pelo Brevo` +
+    (pending ? ` • ${pending} na fila` : "") +
+    (d.failed
+      ? ` • ${d.failed} com falha. Confira os registros do Brevo.`
+      : "");
+}
+async function closeGroup() {
+  const group = id;
+  const data = await api("recap", { id });
+  if (id !== group) return;
+  const send = data.ready && data.total && data.eligible;
+  const missing = data.people - data.eligible;
   show(
-    "Encerrar grupo?",
-    '<p>O grupo e a fila serão apagados para todos.</p><form><button class="primary">Encerrar grupo</button></form>',
-    async () => {
-      await api("close", { id });
+    "Resumo da festa",
+    `<p>${data.total ? "Prévia do seu e-mail. Cada participante recebe uma cópia personalizada." : "Nenhuma música chegou ao fim desde o início do registro. Ainda não há resumo para enviar."}</p>
+    ${data.html ? '<iframe class="recapPreview" title="Prévia do e-mail" sandbox=""></iframe>' : ""}
+    ${data.total && !data.ready ? '<p class="mailNotice">Envio desativado. Configure BREVO_API_KEY e EMAIL_FROM no servidor.</p>' : ""}
+    ${data.total && missing ? `<p class="muted">${missing} de ${data.people} participantes sem e-mail verificado. Peça que entrem novamente com Google antes de encerrar.</p>` : ""}
+    <p class="muted">Encerrar apaga o grupo e a fila para todos. Músicas puladas ou em andamento ficam fora do resumo.</p>
+    <form>${send ? `<button class="primary" name="send" value="yes">${icon("mail")} Encerrar e enviar para ${data.eligible} ${data.eligible === 1 ? "pessoa" : "pessoas"}</button>` : ""}
+    <button class="${send ? "outline" : "primary"}">Encerrar sem enviar</button></form>`,
+    async ({ send }) => {
+      const result = await api("close", {
+        id: group,
+        send: send === "yes",
+        total: data.total,
+        eligible: data.eligible,
+        people: data.people,
+      });
+      modal.close();
       location.hash = "";
+      if (result.queued) alertUser("Resumo na fila de envio.");
     },
   );
+  if (data.html) $(".recapPreview").srcdoc = data.html;
 }
 let hits = [];
 function title(s) {
@@ -399,6 +438,7 @@ async function sync() {
     ) {
       if (data.user?.id !== state.user?.id) return route();
       state = data;
+      deliveryNotice();
       cards();
     }
     return;
