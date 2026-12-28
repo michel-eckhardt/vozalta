@@ -227,6 +227,7 @@ async function route() {
   const chosen = data.rooms.find((r) => r.id === target);
   id = chosen?.joined ? target : null;
   $("#home").hidden = !!id;
+  $("#pairShortcut").hidden = !!id;
   $("#stage").hidden = !id;
   window.scrollTo(0, 0);
   if (!id) {
@@ -387,18 +388,24 @@ setInterval(() => sync().catch(() => {}), 2500);
 
 async function tvLink() {
   const group = id;
-  const { token, displayOrigin } = await api("tv-link", { id });
+  const { token, displayOrigin, code } = await api("tv-link", { id });
   if (id !== group) return;
   const url = (displayOrigin || location.origin) + "/tv#" + token;
   const local =
     !displayOrigin && ["localhost", "127.0.0.1"].includes(location.hostname);
   show(
-    "Link do telão",
-    `<p>Abra este link privado na TV${displayOrigin ? " conectada à mesma rede Wi-Fi" : ""}. A contagem começa quando houver uma música na fila.</p>
+    "Conectar o telão",
+    `<p>Na TV, abra este endereço e salve nos favoritos.</p>
+    <b class="tvAddress">${esc(new URL(url).host)}/tv</b>
+    <p>Digite este código na TV</p>
+    <div class="pinDisplay">${code.slice(0, 3)} ${code.slice(3)}</div>
+    <p class="muted">Uso único. Válido por 5 minutos.</p>
+    <button class="outline" onclick="tvLink()">Gerar novo código</button>
+    <details><summary>Usar o link direto</summary>
  <input class="tvLink" readonly aria-label="Link do telão" onclick="this.select()" value="${esc(url)}">
  <div class="actions"><a class="primary" href="/tv#${esc(token)}" target="_blank" rel="noopener">${icon("tv")} Abrir telão</a><button class="outline" onclick="copyTV(this)">Copiar link</button></div>
  ${local ? '<p class="muted">Este endereço é local. Para usar agora, conecte o computador à TV por HDMI ou espelhe a aba. Outra TV precisa de um endereço acessível pela rede.</p>' : ""}
- <p class="muted">Se o navegador bloquear a reprodução automática, dê play na TV. Use F11 para tela cheia.</p>`,
+ <p class="muted">Se o navegador bloquear a reprodução automática, dê play na TV. Use F11 para tela cheia.</p></details>`,
   );
 }
 async function copyTV(btn) {

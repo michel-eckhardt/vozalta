@@ -650,3 +650,73 @@ iframe {
   color: #16604a;
   font-weight: 800;
 }
+#pairShortcut[hidden],
+#pair[hidden] {
+  display: none;
+}
+.tvAddress {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+}
+.pinDisplay,
+#pin {
+  font: 800 42px Bric;
+  letter-spacing: 0.09em;
+  text-align: center;
+  background: #ffda68;
+  color: #18171b;
+  border-radius: 14px;
+  padding: 12px;
+}
+#content details {
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+#content summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+#pair {
+  justify-items: center;
+  gap: 3vh;
+  font-size: clamp(16px, 3.3vmin, 46px);
+}
+#pair label {
+  display: block;
+  font-weight: 400;
+}
+#pin {
+  width: 8em;
+  max-width: 82vw;
+  font-size: min(8vw, 9vh);
+  background: #fff;
+}
+#pair button {
+  background: #ffda68;
+  padding: 0.6em 1.6em;
+  border-radius: 0.55em;
+  color: #18171b;
+}
+#pair :focus-visible {
+  outline: solid 0.55vmin #bb91ff;
+  outline-offset: 0.6vmin;
+}
+#pairError {
+  color: #ffafbd;
+  min-height: 1.4em;
+}
+@media (max-width: 440px) {
+  .bar {
+    gap: 9px;
+  }
+  .bar .outline {
+    padding: 8px;
+    font-size: 12px;
+  }
+  .brand {
+    font-size: 21px;
+  }
+}

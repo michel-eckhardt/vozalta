@@ -203,8 +203,45 @@ async function refresh() {
     busy = false;
   }
 }
-refresh();
-setInterval(refresh, 1000);
+if (token) {
+  refresh();
+  setInterval(refresh, 1000);
+} else {
+  const form = $("#pair"),
+    pin = $("#pin"),
+    error = $("#pairError");
+  $("#track").textContent = "Digite o código do telão";
+  form.hidden = false;
+  pin.focus();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const button = $("#pair button");
+    if (button.disabled) return;
+    button.disabled = true;
+    error.textContent = "Conectando…";
+    try {
+      const response = await fetch("/api/pair", {
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: pin.value }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const result = await response.json();
+      if (response.ok && result.token) {
+        location.replace("/tv#" + result.token);
+        return;
+      }
+      error.textContent = result.error || "Confira o código e tente novamente.";
+      pin.select();
+    } catch {
+      error.textContent =
+        "Falha na conexão. Confira a internet e tente novamente.";
+    }
+    button.disabled = false;
+    pin.focus();
+  };
+}
 document.addEventListener("dblclick", () =>
   document.documentElement.requestFullscreen?.(),
 );

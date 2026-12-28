@@ -114,7 +114,22 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   await guest("add", { id, ...song });
   for (let i = 0; i < 5; i++) await host("add", { id, ...song });
   await guest("tv-link", { id }, 403);
-  const { token } = await host("tv-link", { id });
+  const old = await host("tv-link", { id });
+  const { token, code } = await host("tv-link", { id });
+  assert.equal(old.token, token);
+  assert.match(code, /^[0-9]{6}$/);
+  const remote = session(lan);
+  await remote("pair", { code: old.code }, 400);
+  assert.deepEqual(await remote("pair", { code }), { token });
+  await remote("pair", { code }, 400);
+  const expired = await host("tv-link", { id });
+  const clock = Date.now;
+  try {
+    Date.now = () => clock() + 301000;
+    await remote("pair", { code: expired.code }, 400);
+  } finally {
+    Date.now = clock;
+  }
   const tv = session();
   await tv("display", { token: "invalid" }, 404);
   await tv("qr", { token: "invalid" }, 404);
@@ -144,7 +159,9 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   assert.equal(next.song.name, "Maria");
   assert.deepEqual(await tv("ended", { token, song: view.song.id }), next);
   await guest("close", { id }, 403);
+  const pending = await host("tv-link", { id });
   await host("close", { id });
+  await remote("pair", { code: pending.code }, 400);
   await tv("display", { token }, 404);
   await tv("qr", { token }, 404);
   await guest("room", { id }, 404);

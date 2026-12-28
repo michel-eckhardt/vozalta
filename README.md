@@ -49,3 +49,9 @@ O Railway fornece [as variáveis de ambiente do serviço](https://docs.railway.c
 6. Teste o QR Code de um celular em 4G ou 5G. Use o navegador do celular se o leitor abrir uma janela interna que bloqueia o login. O fluxo pede Google e depois a senha do grupo. O QR Code não contém a senha nem o token do player.
 
 A porta TV_PORT opcional é exclusiva do player. Sem endereço HTTPS configurado, o QR Code fica oculto. O modo de demonstração sem credenciais é restrito ao computador local.
+
+## Conectar uma TV pelo controle remoto
+
+Abra **Conectar TV** na página inicial ou acesse `/tv` e salve esse endereço nos favoritos antes de conectar. No celular do anfitrião, abra o grupo e toque em **Telão**. Digite os seis números na TV e escolha **Conectar TV**. O código é privado, funciona uma vez e vale cinco minutos. Gerar um novo código invalida o anterior. A senha do grupo continua separada.
+
+Em **Usar o link direto**, o anfitrião também pode abrir o player no computador ou copiar o endereço privado. Gerar um novo código não desconecta uma TV já vinculada. Ao encerrar o grupo, todos os links e códigos dele deixam de funcionar.

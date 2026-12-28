@@ -1,6 +1,12 @@
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import {
+  randomUUID,
+  randomBytes,
+  randomInt,
+  scrypt,
+  timingSafeEqual,
+} from "node:crypto";
 import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { OAuth2Client } from "google-auth-library";
@@ -21,11 +27,28 @@ create table if not exists rooms(id text primary key,name text,owner text refere
 create table if not exists members(room text references rooms on delete cascade,uid text references users,primary key(room,uid));
 create table if not exists songs(id integer primary key autoincrement,room text references rooms on delete cascade,uid text references users,video text,title text);
 create table if not exists displays(room text primary key references rooms on delete cascade, token text unique not null);
+create table if not exists tv_codes(room text primary key references displays(room) on delete cascade, code text unique not null, expires integer not null);
 `);
 const run = (q, ...a) => db.prepare(q).run(...a),
   one = (q, ...a) => db.prepare(q).get(...a),
   all = (q, ...a) => db.prepare(q).all(...a);
 const hash = (pass, salt) => promisify(scrypt)(pass, salt, 32);
+function issueCode(room) {
+  run("delete from tv_codes where expires<=?", Date.now());
+  const expires = Date.now() + 5 * 60_000;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = String(randomInt(100000, 1000000));
+    if (one("select 1 from tv_codes where code=?", code)) continue;
+    run(
+      "insert into tv_codes values(?,?,?) on conflict(room) do update set code=excluded.code,expires=excluded.expires",
+      room,
+      code,
+      expires,
+    );
+    return code;
+  }
+  check(false, "Tente gerar um código novamente.", 503);
+}
 async function create(name, owner, password, cover) {
   const id = randomUUID(),
     salt = randomBytes(16).toString("hex");
@@ -134,6 +157,18 @@ async function api(req, res, path) {
     check(raw.length <= 16000);
   }
   const b = JSON.parse(raw);
+  if (path === "pair") {
+    limit("tv-pair:" + req.socket.remoteAddress, 8);
+    limit("tv-pair-total", 40);
+    const code = clean(b.code, 6, 6);
+    const pair = one(
+      "delete from tv_codes where code=? and expires>? returning room",
+      code,
+      Date.now(),
+    );
+    check(pair, "Código inválido, expirado ou já usado.", 400);
+    return one("select token from displays where room=?", pair.room);
+  }
   const token = req.headers.cookie?.match(/(?:^|; *)voz=([\w-]+)/)?.[1] || "";
   const user = one(
     "select users.* from users join sessions on users.id=uid where token=? and expiry>?",
@@ -260,6 +295,7 @@ async function api(req, res, path) {
   check(one("select 1 from members where room=? and uid=?", id, uid));
   if (path === "tv-link") {
     check(host);
+    limit("tv-link:" + uid, 12);
     run(
       "insert or ignore into displays values(?,?)",
       id,
@@ -267,6 +303,7 @@ async function api(req, res, path) {
     );
     return {
       ...one("select token from displays where room=?", id),
+      code: issueCode(id),
       displayOrigin,
     };
   }
@@ -388,6 +425,7 @@ export function startDisplay(host, port) {
     "/dm-sans",
     "/bricolage-grotesque",
     "/api/display",
+    "/api/pair",
     "/api/qr",
     "/api/ended",
   ]);

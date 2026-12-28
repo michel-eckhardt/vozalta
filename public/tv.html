@@ -18,6 +18,26 @@
           <div id="counter" hidden></div>
           <div id="caption">VozAlta</div>
           <h1 id="track">Preparando o telão…</h1>
+          <form id="pair" hidden>
+            <label for="pin"
+              >No celular do anfitrião, abra o grupo e toque em
+              <b>Telão</b>.</label
+            >
+            <input
+              id="pin"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]{6}"
+              minlength="6"
+              maxlength="6"
+              required
+              autocomplete="off"
+              placeholder="000000"
+              aria-label="Código de seis dígitos"
+            />
+            <button type="submit">Conectar TV</button>
+            <span id="pairError" role="alert"></span>
+          </form>
           <div id="singer" hidden>
             <img referrerpolicy="no-referrer" alt="" hidden /><span></span>
           </div>
