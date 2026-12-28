@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Telão • VozAlta</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/tv.js"></script>
+  </head>
+  <body class="tv">
+    <audio id="crowd" preload="auto" src="/plateia.wav"></audio>
+    <button hidden class="primary" id="enableCrowd">
+      Ativar som da plateia
+    </button>
+    <main id="display">
+      <section id="cue">
+        <div class="announcement">
+          <div id="counter" hidden></div>
+          <div id="caption">VozAlta</div>
+          <h1 id="track">Preparando o telão…</h1>
+          <div id="singer" hidden>
+            <img referrerpolicy="no-referrer" alt="" hidden /><span></span>
+          </div>
+        </div>
+        <aside id="inviteCard" hidden>
+          <img id="inviteCode" alt="QR Code para entrar no grupo" />
+          <strong>Entre no grupo</strong>
+          <span id="inviteHint">Aponte a câmera do celular</span>
+        </aside>
+      </section>
+      <div id="playback" hidden></div>
+    </main>
+  </body>
+</html>

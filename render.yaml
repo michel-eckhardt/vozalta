@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: vozalta-karaoke
+    runtime: node
+    plan: starter
+    buildCommand: pnpm install --frozen-lockfile --prod
+    startCommand: node server.js
+    healthCheckPath: /
+    disk:
+      name: dados-vozalta
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: "0.0.0.0"
+      - key: DB_PATH
+        value: /var/data/karaoke.db
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false

@@ -1,0 +1,423 @@
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { readFileSync } from "node:fs";
+import { OAuth2Client } from "google-auth-library";
+import QRCode from "qrcode";
+
+const {
+  GOOGLE_CLIENT_ID: clientId,
+  YOUTUBE_API_KEY: key,
+  HOST = "127.0.0.1",
+  PORT = 3000,
+} = process.env;
+const demo = !clientId;
+let displayOrigin;
+const externalUrl = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL;
+const publicOrigin = externalUrl ? new URL(externalUrl).origin : null;
+if (publicOrigin && !publicOrigin.startsWith("https://"))
+  throw Error("Use HTTPS em PUBLIC_URL.");
+if (process.env.NODE_ENV === "production" && (!publicOrigin || !key))
+  throw Error("Defina PUBLIC_URL ou RENDER_EXTERNAL_URL e YOUTUBE_API_KEY.");
+if (demo && (HOST !== "127.0.0.1" || process.env.NODE_ENV === "production"))
+  throw Error("Configure GOOGLE_CLIENT_ID antes de publicar.");
+const db = new DatabaseSync(
+  process.env.TEST_DB ||
+    (demo ? "demo.db" : process.env.DB_PATH || "karaoke.db"),
+);
+db.exec(`
+pragma foreign_keys=on;
+create table if not exists users(id text primary key,name text,photo text);
+create table if not exists sessions(token text primary key,uid text references users,expiry integer);
+create table if not exists rooms(id text primary key,name text,owner text references users,salt text,hash blob,cover integer);
+create table if not exists members(room text references rooms on delete cascade,uid text references users,primary key(room,uid));
+create table if not exists songs(id integer primary key autoincrement,room text references rooms on delete cascade,uid text references users,video text,title text);
+create table if not exists displays(room text primary key references rooms on delete cascade, token text unique not null);
+`);
+const run = (q, ...a) => db.prepare(q).run(...a),
+  one = (q, ...a) => db.prepare(q).get(...a),
+  all = (q, ...a) => db.prepare(q).all(...a);
+const hash = (pass, salt) => promisify(scrypt)(pass, salt, 32);
+async function create(name, owner, password, cover) {
+  const id = randomUUID(),
+    salt = randomBytes(16).toString("hex");
+  run(
+    "insert into rooms values(?,?,?,?,?,?)",
+    id,
+    name,
+    owner,
+    salt,
+    await hash(password, salt),
+    cover,
+  );
+  run("insert into members values(?,?)", id, owner);
+  return id;
+}
+if (demo && !one("select id from users limit 1")) {
+  for (const [i, name, host] of [
+    [0, "Karaokê da galera", "Ana Lima"],
+    [1, "Só as clássicas", "Pedro Alves"],
+    [2, "Resenha de sábado", "Júlia Costa"],
+  ]) {
+    run("insert into users values(?,?,?)", "demo" + i, host, "");
+    await create(name, "demo" + i, "1234", i);
+  }
+}
+const files = new Map();
+function asset(url, path, type) {
+  files.set(url, [readFileSync(path), type]);
+}
+asset("/", "public/index.html", "text/html; charset=utf-8");
+asset("/tv", "public/tv.html", "text/html; charset=utf-8");
+asset("/tv.js", "public/tv.js", "text/javascript");
+asset("/plateia.wav", "public/plateia.wav", "audio/wav");
+asset("/app.js", "public/app.js", "text/javascript");
+asset("/style.css", "public/style.css", "text/css");
+asset(
+  "/icons.js",
+  "node_modules/lucide/dist/umd/lucide.min.js",
+  "text/javascript",
+);
+for (const f of ["dm-sans", "bricolage-grotesque"])
+  asset(
+    "/" + f,
+    "node_modules/@fontsource-variable/" +
+      f +
+      "/files/" +
+      f +
+      "-latin-wght-normal.woff2",
+    "font/woff2",
+  );
+const google = new OAuth2Client(clientId);
+const singKing = "UCwTRjvjVge51X-ILJ4i22ew";
+export function rankVideos(items) {
+  return items
+    .map(({ id, snippet }) => ({
+      video: id.videoId,
+      title: snippet.title,
+      channelTitle: snippet.channelTitle,
+      preferred: snippet.channelId === singKing,
+    }))
+    .sort((a, b) => Number(b.preferred) - Number(a.preferred))
+    .slice(0, 10);
+}
+function advance(id, song) {
+  run(
+    "delete from songs where id=? and id=(select min(id) from songs where room=?)",
+    song,
+    id,
+  );
+}
+const limits = new Map(),
+  results = new Map();
+function check(ok, message = "Acesso negado.", status = 403) {
+  if (!ok) throw Object.assign(Error(message), { status });
+}
+function clean(s, min, max) {
+  check(
+    typeof s === "string" && s.trim().length >= min && s.trim().length <= max,
+    "Use de " + min + " a " + max + " caracteres.",
+    400,
+  );
+  return s.trim();
+}
+function limit(id, max) {
+  const bucket = limits.get(id) || { count: 0, end: Date.now() + 60000 };
+  limits.set(id, bucket);
+  check(++bucket.count <= max, "Muitas tentativas. Aguarde um minuto.", 429);
+}
+setInterval(() => {
+  for (const cache of [limits, results])
+    for (const [id, v] of cache) if (v.end < Date.now()) cache.delete(id);
+  run("delete from sessions where expiry<?", Date.now());
+}, 60000).unref();
+async function api(req, res, path) {
+  check(
+    req.method === "POST" && req.headers["content-type"] === "application/json",
+  );
+  check(
+    !req.headers.origin ||
+      new URL(req.headers.origin).host === req.headers.host,
+  );
+  req.setEncoding("utf8");
+  let raw = "";
+  for await (const chunk of req) {
+    raw += chunk;
+    check(raw.length <= 16000);
+  }
+  const b = JSON.parse(raw);
+  const token = req.headers.cookie?.match(/(?:^|; *)voz=([\w-]+)/)?.[1] || "";
+  const user = one(
+    "select users.* from users join sessions on users.id=uid where token=? and expiry>?",
+    token,
+    Date.now(),
+  );
+  if (user) check(!user.id.startsWith("guest:"));
+  function cookie(value, age) {
+    res.setHeader(
+      "Set-Cookie",
+      "voz=" +
+        value +
+        "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" +
+        age +
+        (req.headers.origin?.startsWith("https:") ? "; Secure" : ""),
+    );
+  }
+  if (path === "login") {
+    limit(req.socket.remoteAddress + "login", 40);
+    let id = randomUUID(),
+      photo = "",
+      name;
+    if (demo) name = clean(b.name, 2, 40);
+    else {
+      const ticket = await google
+        .verifyIdToken({ idToken: b.credential, audience: clientId })
+        .catch(() => null);
+      check(ticket, "Não foi possível confirmar sua conta Google.");
+      const p = ticket.getPayload();
+      id = p.sub;
+      name = p.name || p.given_name || "Cantor";
+      photo = p.picture || "";
+    }
+    run(
+      "insert into users values(?,?,?) on conflict(id) do update set name=excluded.name,photo=excluded.photo",
+      id,
+      name,
+      photo,
+    );
+    const sid = randomUUID();
+    run("insert into sessions values(?,?,?)", sid, id, Date.now() + 604800000);
+    cookie(sid, 604800);
+    return {};
+  }
+  if (path === "logout") {
+    run("delete from sessions where token=?", token);
+    cookie("", 0);
+    return {};
+  }
+  if (path === "home")
+    return {
+      user,
+
+      inviteOrigin: publicOrigin,
+      clientId,
+      demo,
+      search: !!key,
+      rooms:
+        !user && !demo
+          ? []
+          : all(
+              `select r.id,r.name,r.cover,u.name host,u.photo,
+ (select count(*) from members where room=r.id) people,
+ (select count(*) from songs where room=r.id) total,
+ exists(select 1 from members where room=r.id and uid=?) joined
+ from rooms r join users u on u.id=r.owner order by joined desc,r.rowid desc`,
+              user?.id || "",
+            ),
+    };
+  if (path === "display" || path === "ended" || path === "qr") {
+    const display = one(
+      "select room from displays where token=?",
+      b.token || "",
+    );
+    check(display, "Link inválido ou grupo encerrado.", 404);
+    if (path === "qr") {
+      const origin = publicOrigin;
+      if (!origin) return { image: null };
+      const image = await QRCode.toDataURL(origin + "/#" + display.room, {
+        errorCorrectionLevel: "M",
+        margin: 4,
+        scale: 16,
+      });
+      return { image, local: false };
+    }
+    if (path === "ended") advance(display.room, b.song);
+    return {
+      song:
+        one(
+          "select s.id,s.video,s.title,u.name,u.photo from songs s join users u on u.id=s.uid where s.room=? order by s.id limit 1",
+          display.room,
+        ) || null,
+    };
+  }
+  check(user, "Entre novamente.", 401);
+  const uid = user.id;
+  if (path === "create") {
+    limit("create" + uid, 8);
+    return {
+      id: await create(
+        clean(b.name, 2, 48),
+        uid,
+        clean(b.password, 4, 100),
+        [0, 1, 2].includes(b.cover) ? b.cover : 0,
+      ),
+    };
+  }
+  const room = one("select * from rooms where id=?", b.id || "");
+  check(room, "Grupo encerrado ou inexistente.", 404);
+  const id = room.id,
+    host = room.owner === uid;
+  if (path === "join") {
+    limit("join" + uid, 10);
+    check(
+      timingSafeEqual(
+        await hash(clean(b.password, 4, 100), room.salt),
+        room.hash,
+      ),
+      "Senha incorreta.",
+    );
+    run("insert or ignore into members values(?,?)", id, uid);
+    return {};
+  }
+  check(one("select 1 from members where room=? and uid=?", id, uid));
+  if (path === "tv-link") {
+    check(host);
+    run(
+      "insert or ignore into displays values(?,?)",
+      id,
+      randomBytes(24).toString("base64url"),
+    );
+    return {
+      ...one("select token from displays where room=?", id),
+      displayOrigin,
+    };
+  }
+  if (path === "room")
+    return {
+      name: room.name,
+      host,
+      people: one("select count(*) n from members where room=?", id).n,
+      queue: all(
+        "select s.*,u.name,u.photo from songs s join users u on u.id=s.uid where room=? order by s.id",
+        id,
+      ),
+    };
+  if (path === "close") {
+    check(host);
+    run("delete from rooms where id=?", id);
+    return {};
+  }
+  if (path === "skip") {
+    check(host);
+    advance(id, b.song);
+    return {};
+  }
+  if (path === "search") {
+    const q = clean(b.query, 2, 100);
+    if (!key) {
+      check(demo, "A busca do YouTube precisa de uma chave de API.", 503);
+      return [{ video: "sample", title: q + " • Karaokê (simulação)" }];
+    }
+    limit("search" + uid, 12);
+    const params = new URLSearchParams({
+      part: "snippet",
+      type: "video",
+      videoEmbeddable: "true",
+      videoSyndicated: "true",
+      maxResults: 50,
+      q: /\bkaraok[eê]\b/i.test(q) ? q : q + " karaoke",
+    });
+    const response = await fetch(
+      "https://www.googleapis.com/youtube/v3/search?" + params,
+      {
+        headers: { "X-Goog-Api-Key": key },
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    check(
+      response.ok,
+      "Busca indisponível. Confira a chave e a cota do YouTube.",
+      503,
+    );
+    const videos = rankVideos((await response.json()).items);
+    for (const { video, title } of videos)
+      results.set(video, { title, end: Date.now() + 1800000 });
+    return videos;
+  }
+  check(path === "add");
+  const title =
+    demo && !key && b.video === "sample"
+      ? clean(b.title, 2, 150)
+      : results.get(b.video)?.title;
+  check(title, "Pesquise a música novamente.", 400);
+  check(
+    host ||
+      one("select count(*) n from songs where room=? and uid=?", id, uid).n < 2,
+    "Você já tem duas músicas na fila.",
+    409,
+  );
+  run(
+    "insert into songs(room,uid,video,title) values(?,?,?,?)",
+    id,
+    uid,
+    b.video,
+    title,
+  );
+  return {};
+}
+async function handle(req, res) {
+  const path = req.url.split("?")[0];
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  if (files.has(path)) {
+    const [data, type] = files.get(path);
+    res.writeHead(200, { "Content-Type": type });
+    return res.end(data);
+  }
+  if (!path.startsWith("/api/")) {
+    res.writeHead(404);
+    return res.end();
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Content-Type", "application/json");
+  try {
+    res.end(JSON.stringify(await api(req, res, path.slice(5))));
+  } catch (e) {
+    res.statusCode = e.status || 500;
+    res.end(
+      JSON.stringify({
+        error: e.status ? e.message : "Falha ao processar o pedido.",
+      }),
+    );
+  }
+}
+const server = createServer(handle);
+// A rede da festa não recebe as rotas administrativas.
+const tvHost = process.env.TV_HOST;
+export function startDisplay(host, port) {
+  const allowed = new Set([
+    "/tv",
+    "/tv.js",
+    "/plateia.wav",
+    "/style.css",
+    "/dm-sans",
+    "/bricolage-grotesque",
+    "/api/display",
+    "/api/qr",
+    "/api/ended",
+  ]);
+  const tv = createServer((req, res) => {
+    if (!allowed.has(req.url.split("?")[0])) {
+      res.writeHead(404);
+      return res.end();
+    }
+    return handle(req, res);
+  });
+  tv.on("error", (e) => {
+    displayOrigin = undefined;
+    console.warn("Telão disponível apenas pelo servidor principal.", e.code);
+  });
+  tv.listen(port, host, () => {
+    displayOrigin = "http://" + host + ":" + tv.address().port;
+    console.log("Telão na rede local", displayOrigin);
+  });
+  server.on("close", () => tv.close());
+  return tv;
+}
+if (tvHost && !demo && !process.env.TEST_DB)
+  startDisplay(tvHost, Number(process.env.TV_PORT || 3002));
+server.listen(+PORT, HOST, () =>
+  console.log("VozAlta http://" + HOST + ":" + server.address().port),
+);
+export default server;

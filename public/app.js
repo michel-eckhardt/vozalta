@@ -1,0 +1,413 @@
+const $ = (s) => document.querySelector(s),
+  modal = $("dialog"),
+  icons = () => lucide.createIcons();
+const esc = (v) =>
+  String(v)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const icon = (n) => '<i data-lucide="' + n + '"></i>';
+let state,
+  id,
+  room,
+  timer,
+  previous = "",
+  revision = 0;
+function alertUser(message) {
+  const el = modal.open ? $("#error") : $("#toast");
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => (el.hidden = true), 4200);
+}
+async function api(path, data = {}) {
+  const res = await fetch("/api/" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  const value = await res.json();
+  if (!res.ok) throw Object.assign(Error(value.error), { status: res.status });
+  return value;
+}
+window.onunhandledrejection = (e) =>
+  alertUser(e.reason.message || "Tente novamente.");
+function show(title, html, submit) {
+  $("#content").innerHTML =
+    `<h2>${esc(title)}</h2>${html}<p id="error" style="color:#ad203f" hidden></p>`;
+  if (submit)
+    $("dialog form").onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector(".primary");
+      btn.disabled = true;
+      try {
+        await submit(Object.fromEntries(new FormData(e.target)));
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  icons();
+  modal.showModal();
+}
+function help() {
+  show(
+    "Como funciona",
+    `<p><b>1. Entre na festa</b><br>Faça login, escolha um grupo e digite a senha que o anfitrião compartilhou. Você também pode criar seu grupo.</p>
+ <p><b>2. Escolha o repertório</b><br>Pesquise por artista ou música. Acrescentamos “karaoke” à busca no YouTube. Cada convidado pode ter duas músicas por grupo, incluindo a que está tocando. O anfitrião pode adicionar quantas quiser.</p>
+ <p><b>3. Solte a voz</b><br>O anfitrião abre o link do telão na TV. Uma contagem de 10 segundos anuncia cada música. Ao terminar o vídeo, a fila avança. Só o anfitrião pode pular músicas.</p><button class="primary" onclick="modal.close()">Entendi</button>`,
+  );
+}
+const colors = ["#ff9fc0", "#94dfc4", "#ffda68"];
+function cover(i) {
+  const art = [
+    `<g transform="rotate(-12)"><rect x="-72" y="-41" width="148" height="90" rx="8"/><rect x="-75" y="-45" width="148" height="90" rx="7" fill="#ffefc7"/>
+ <rect x="-65" y="-36" width="128" height="58" rx="5" fill="#ff784c"/>
+ <path d="M-63 -18H61" stroke="#ffdc4e" stroke-width="10"/><path d="M-63 -8H61" stroke="#fff4d0" stroke-width="9"/>
+ <rect x="-45" y="-14" width="90" height="29" rx="14"/><path d="M-13 0H13" stroke="white" stroke-width="9"/>
+ ${[-30, 30].map((x) => `<circle cx="${x}" r="11" fill="white"/><circle cx="${x}" r="6" stroke-dasharray="3 3" stroke="white"/>`).join("")}
+ <path d="M-46 44L-39 28H39L46 44Z" fill="#ff9fc0"/><circle cx="-29" cy="37" r="2"/><circle cx="29" cy="37" r="2"/><path d="M-48 -28H42"/></g>`,
+    `<g transform="rotate(18)"><circle r="59"/>${[33, 39, 46, 52].map((r) => `<circle r="${r}" fill="none" stroke="#565459" stroke-width="1.3"/>`).join("")}
+ <path d="M-55 -8L-45 -33L-23 -10L-26 -4ZM55 8L45 33L23 10L26 4Z" fill="#faf5e7" stroke="none"/>
+ <circle r="26" fill="#ff825d"/><circle r="6" fill="white"/><path d="M-11 -13Q0 -21 11 -13" fill="none"/></g>`,
+    `<g transform="rotate(9)"><path d="M-48 -25V-49H48V-25" fill="none" stroke-width="8"/><rect x="-72" y="-29" width="150" height="78" rx="8"/><rect x="-76" y="-33" width="150" height="78" rx="6" fill="#b59cff"/>
+ <rect x="-66" y="-24" width="90" height="12" fill="white"/><path d="M-34 -24V-13M34 -19H62" stroke-width="5"/>
+ ${[-45, 45].map((x) => `<circle cx="${x}" cy="15" r="22"/><circle cx="${x}" cy="15" r="15" stroke="#eee" stroke-width="1"/><circle cx="${x}" cy="15" r="8" fill="#fff"/>`).join("")}
+ <rect x="-16" y="3" width="32" height="25" fill="#ff91ba"/><path d="M-11 11H11M-11 18H11"/></g>`,
+  ][i];
+  return `<svg viewBox="-170 -70 340 140" fill="#18171b" stroke="#18171b" stroke-width="3" stroke-linejoin="round" aria-hidden="true">
+ <use href="#star" transform="translate(-114 -20) scale(.78)" fill="white"/><use href="#star" transform="translate(107 23) scale(.7)"/>
+ <use href="#star" transform="translate(-94 34) scale(.38)"/><use href="#star" transform="translate(90 -37) scale(.43)" fill="white"/>
+ <path d="M-103 5l-19 5M-96 13l-10 9M93 -9l15 -7M96 0l23 -1" stroke-linecap="round"/>${art}</svg>`;
+}
+function avatar(u) {
+  return u.photo
+    ? `<img class="avatar" referrerpolicy="no-referrer" alt="" src="${esc(u.photo)}">`
+    : `<span class="avatar">${esc(
+        u.name
+          .split(" ")
+          .map((x) => x[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase(),
+      )}</span>`;
+}
+function cards(query = $(".filter input").value) {
+  const rows = state.rooms.filter((r) =>
+    r.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  $("#count").textContent = rows.length;
+  $("#list").innerHTML =
+    rows
+      .map(
+        (r) => `<button class="card" onclick="enter('${r.id}')">
+ <div class="cover" style="background:${colors[r.cover]}">${cover(r.cover)}<span class="lock">${icon(r.joined ? "lock-open" : "lock-keyhole")}</span></div>
+ <div class="info"><h3>${esc(r.name)}</h3>
+ <div class="person">${avatar({ name: r.host, photo: r.photo })}Por ${esc(r.host)}</div>
+ <div class="stats">${icon("users")}${r.people}<b>·</b>${icon("list-music")}${r.total} música${r.total === 1 ? "" : "s"}<span class="arrow">${icon("arrow-up-right")}</span></div></div></button>`,
+      )
+      .join("") ||
+    (!state.user && !state.demo
+      ? '<div class="empty"><button class="outline" style="margin:auto" onclick="login()">Entrar com Google para ver os grupos</button></div>'
+      : '<div class="empty">Nenhum grupo encontrado.</div>');
+  icons();
+}
+const googleLogo =
+  '<svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285f4" d="M23 12q0 -1 -.2 -2H12v4.5h6.3q-.5 2 -2.3 3.2l3.7 3Q23 17.6 23 12"/><path fill="#34a853" d="M19.7 20.7A12 12 0 0 1 1.3 17.4L5.2 14A7.2 7.2 0 0 0 16 17.7Z"/><path fill="#fbbc05" d="M1.3 17.4a12 12 0 0 1 0 -10.8L5.2 10a7 7 0 0 0 0 4Z"/><path fill="#ea4335" d="M1.3 6.6A12 12 0 0 1 20 3.2l-3.4 3.4A7.2 7.2 0 0 0 5.2 10Z"/></svg>';
+function script(src) {
+  const s = document.createElement("script");
+  s.src = src;
+  document.head.append(s);
+  return new Promise((ok, fail) => {
+    s.onload = ok;
+    s.onerror = () => fail(Error("Não foi possível carregar o serviço."));
+  });
+}
+async function login(next) {
+  if (state.user) return next?.();
+  async function finish(data) {
+    await api("login", data);
+    modal.close();
+    await route();
+    next?.();
+  }
+  if (state.demo)
+    return show(
+      "Entrar na demonstração",
+      '<form><label>Seu nome<input name="name" required minlength="2" maxlength="40" autocomplete="name" placeholder="Como podemos te chamar?"></label><button class="primary">Entrar</button></form><p class="muted">Perfil local para testes. A senha dos grupos de exemplo é 1234.</p>',
+      finish,
+    );
+  show("Entrar", '<div id="google-login"></div>');
+  if (!window.google?.accounts?.id)
+    await script("https://accounts.google.com/gsi/client");
+  const googleLogin = window.google?.accounts?.id;
+  const target = $("#google-login");
+  if (!modal.open || !target) return;
+  if (!googleLogin)
+    return alertUser("Não foi possível carregar o login do Google.");
+  googleLogin.initialize({
+    client_id: state.clientId,
+    callback: ({ credential }) => finish({ credential }),
+  });
+  googleLogin.renderButton(target, {
+    size: "large",
+    locale: "pt-BR",
+  });
+}
+function profile() {
+  show(
+    state.user.name,
+    '<button class="outline" onclick="logout()">Sair da conta</button>',
+  );
+}
+async function logout() {
+  await api("logout");
+  modal.close();
+  location.hash = "";
+  await route();
+}
+const password =
+  '<label>Senha do grupo<input type="password" name="password" minlength="4" maxlength="100" required placeholder="Mínimo de 4 caracteres"></label>';
+function createGroup() {
+  if (!state.user) return login(createGroup);
+  show(
+    "Criar grupo",
+    `<form><label>Nome do grupo<input required name="name" minlength="2" maxlength="48" placeholder="Ex. Sexta em casa"></label>${password}
+ Capa<div class="actions">${colors.map((c, i) => `<button aria-label="Capa ${i + 1}" type="button" onclick="$('.active').classList.remove('active');this.classList.add('active')" class="swatch ${i ? "" : "active"}" data-cover="${i}" style="background:${c}">${cover(i)}</button>`).join("")}</div>
+ <button class="primary">Criar grupo</button></form>`,
+    async (data) => {
+      const r = await api("create", {
+        ...data,
+        cover: +$(".active").dataset.cover,
+      });
+      modal.close();
+      location.hash = r.id;
+    },
+  );
+}
+function enter(key) {
+  if (!state.user) return login(() => enter(key));
+  const r = state.rooms.find((r) => r.id === key);
+  if (!r) return alertUser("Grupo encerrado.");
+  if (r.joined) {
+    location.hash = key;
+    return;
+  }
+  show(
+    r.name,
+    `<form>${password}<button class="primary">Entrar no grupo</button></form>${state.demo ? " <small>Grupos de exemplo usam a senha 1234.</small>" : ""}`,
+    async (data) => {
+      await api("join", { ...data, id: key });
+      modal.close();
+      location.hash = key;
+    },
+  );
+}
+async function route() {
+  const rev = ++revision;
+
+  previous = "";
+  id = null;
+  room = null;
+  modal.close();
+  const data = await api("home");
+  if (rev !== revision) return;
+  state = data;
+  const u = data.user;
+  $("#account").innerHTML = u
+    ? `<button onclick="profile()">${avatar(u)}<span class="username">${esc(u.name.split(" ")[0])}</span>${icon("chevron-down")}</button>`
+    : `<button class="outline" onclick="login()">${data.demo ? icon("log-in") : googleLogo}${data.demo ? "Entrar" : "Entrar com Google"}</button>`;
+  $("#notice").textContent = data.demo
+    ? "Modo de demonstração • Perfis locais" +
+      (data.search ? "" : " e músicas simuladas")
+    : data.search
+      ? ""
+      : "Configure a chave do YouTube para ativar a busca.";
+  const target = location.hash.slice(1);
+  const chosen = data.rooms.find((r) => r.id === target);
+  id = chosen?.joined ? target : null;
+  $("#home").hidden = !!id;
+  $("#stage").hidden = !id;
+  window.scrollTo(0, 0);
+  if (!id) {
+    cards();
+    if (target && !u && !data.demo) return login();
+    if (target) {
+      history.replaceState(null, "", location.pathname);
+      if (chosen) enter(target);
+      else alertUser("Grupo encerrado ou inexistente.");
+    }
+    return;
+  }
+  $("#stage").innerHTML =
+    `<button onclick="location.hash=''">${icon("arrow-left")} Grupos</button>
+ <div class="sectionHead"><h2>${esc(chosen.name)}</h2><div class="actions"><button class="outline" onclick="invite()">${icon("link")} Copiar convite</button><div id="end"></div></div></div>
+ <div class="columns"><div class="panel">
+ <div id="now"></div>
+ <h3>Buscar no YouTube</h3>
+ <form class="meta" id="search"><input class="grow" placeholder="Artista ou música" required minlength="2" maxlength="100"><button class="primary" aria-label="Buscar">${icon("search")}</button></form>
+ <div id="hits"></div></div>
+ <div class="panel"><h3>Fila de músicas</h3><p class="muted" id="usage"></p><div id="queue"></div></div></div>`;
+  $("#search").onsubmit = search;
+  icons();
+  await sync();
+}
+async function invite() {
+  const link = (state.inviteOrigin || location.origin) + "/#" + id;
+  try {
+    await navigator.clipboard.writeText(link);
+    alertUser("Link copiado! Envie também a senha.");
+  } catch {
+    show(
+      "Link do grupo",
+      '<input readonly onclick="this.select()" value="' + esc(link) + '">',
+    );
+  }
+}
+function closeGroup() {
+  show(
+    "Encerrar grupo?",
+    '<p>O grupo e a fila serão apagados para todos.</p><form><button class="primary">Encerrar grupo</button></form>',
+    async () => {
+      await api("close", { id });
+      location.hash = "";
+    },
+  );
+}
+let hits = [];
+function title(s) {
+  return esc(
+    s.title
+      .replaceAll("&amp;", "&")
+      .replaceAll("&#39;", "'")
+      .replaceAll("&quot;", '"'),
+  );
+}
+async function search(e) {
+  e.preventDefault();
+  const container = $("#hits"),
+    btn = $("#search button");
+  btn.disabled = true;
+  container.textContent = "Buscando…";
+  try {
+    const data = await api("search", { id, query: $("#search input").value });
+    if (!container.isConnected) return;
+    hits = data;
+    container.innerHTML =
+      data
+        .map(
+          (
+            s,
+            i,
+          ) => `<div class="row">${s.video === "sample" ? "" : `<img class="thumb" alt="" src="https://i.ytimg.com/vi/${esc(s.video)}/default.jpg">`}
+   <div class="grow">${title(s)}<div class="muted ${s.preferred ? "preferred" : ""}">${s.preferred ? "★ " : ""}${esc(s.channelTitle || "Demonstração sem reprodução")}</div></div>
+   <button class="primary" aria-label="Adicionar à fila" onclick="add(${i},this)">${icon("plus")}</button></div>`,
+        )
+        .join("") || "Nenhuma música encontrada.";
+    icons();
+  } catch (e) {
+    container.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+async function add(i, btn) {
+  btn.disabled = true;
+  try {
+    await api("add", { id, ...hits[i] });
+    await sync();
+    alertUser("Música adicionada à fila!");
+  } finally {
+    btn.disabled = false;
+  }
+}
+async function skip(song) {
+  await api("skip", { id, song });
+  await sync();
+}
+let request = 0;
+async function sync() {
+  const seq = ++request,
+    rev = revision;
+  if (!id) {
+    if (!state || modal.open) return;
+    const data = await api("home");
+    if (
+      rev === revision &&
+      seq === request &&
+      JSON.stringify(data) !== JSON.stringify(state)
+    ) {
+      if (data.user?.id !== state.user?.id) return route();
+      state = data;
+      cards();
+    }
+    return;
+  }
+  let next;
+  try {
+    next = await api("room", { id });
+  } catch (e) {
+    if (rev === revision && [401, 403, 404].includes(e.status))
+      location.hash = "";
+    else throw e;
+    return;
+  }
+  if (rev !== revision || seq !== request || previous === JSON.stringify(next))
+    return;
+  room = next;
+  previous = JSON.stringify(next);
+  const [first, ...queue] = room.queue;
+  $("#end").innerHTML = room.host
+    ? '<button class="primary" onclick="tvLink()">Telão</button><button class="outline" onclick="closeGroup()">Encerrar grupo</button>'
+    : "";
+  $("#usage").textContent =
+    room.people +
+    " participante" +
+    (room.people === 1 ? "" : "s") +
+    " • Suas músicas " +
+    room.queue.filter((s) => s.uid === state.user.id).length +
+    (room.host ? " • Sem limite" : "/2");
+  const item = (s) =>
+    `<div class="grow"><strong>${title(s)}</strong><div class="person">${avatar(s)}${esc(s.name)}</div></div>`;
+  $("#now").innerHTML = first
+    ? `<div class="meta"><b>No topo da fila</b>${room.host ? `<button class="outline" onclick="skip(${first.id})">${icon("skip-forward")} Pular</button>` : ""}</div>${item(first)}<hr style="margin:22px 0;border:1px solid #eee">`
+    : "";
+  $("#queue").innerHTML =
+    queue
+      .map((s, i) => `<div class="row"><span>${i + 1}</span>${item(s)}</div>`)
+      .join("") ||
+    '<div class="empty">' +
+      (first ? "Ninguém na espera." : "Escolha a primeira música!") +
+      "</div>";
+  icons();
+}
+window.onhashchange = route;
+route();
+setInterval(() => sync().catch(() => {}), 2500);
+
+async function tvLink() {
+  const group = id;
+  const { token, displayOrigin } = await api("tv-link", { id });
+  if (id !== group) return;
+  const url = (displayOrigin || location.origin) + "/tv#" + token;
+  const local =
+    !displayOrigin && ["localhost", "127.0.0.1"].includes(location.hostname);
+  show(
+    "Link do telão",
+    `<p>Abra este link privado na TV${displayOrigin ? " conectada à mesma rede Wi-Fi" : ""}. A contagem começa quando houver uma música na fila.</p>
+ <input class="tvLink" readonly aria-label="Link do telão" onclick="this.select()" value="${esc(url)}">
+ <div class="actions"><a class="primary" href="/tv#${esc(token)}" target="_blank" rel="noopener">${icon("tv")} Abrir telão</a><button class="outline" onclick="copyTV(this)">Copiar link</button></div>
+ ${local ? '<p class="muted">Este endereço é local. Para usar agora, conecte o computador à TV por HDMI ou espelhe a aba. Outra TV precisa de um endereço acessível pela rede.</p>' : ""}
+ <p class="muted">Se o navegador bloquear a reprodução automática, dê play na TV. Use F11 para tela cheia.</p>`,
+  );
+}
+async function copyTV(btn) {
+  const input = $(".tvLink");
+  try {
+    await navigator.clipboard.writeText(input.value);
+    btn.textContent = "Copiado!";
+  } catch {
+    input.select();
+    alertUser("Copie o link selecionado.");
+  }
+}
