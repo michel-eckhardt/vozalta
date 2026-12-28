@@ -5,27 +5,14 @@ import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { OAuth2Client } from "google-auth-library";
 import QRCode from "qrcode";
+import { serverConfig } from "./config.js";
 
-const {
-  GOOGLE_CLIENT_ID: clientId,
-  YOUTUBE_API_KEY: key,
-  HOST = "127.0.0.1",
-  PORT = 3000,
-} = process.env;
-const demo = !clientId;
-let displayOrigin;
-const externalUrl = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL;
-const publicOrigin = externalUrl ? new URL(externalUrl).origin : null;
-if (publicOrigin && !publicOrigin.startsWith("https://"))
-  throw Error("Use HTTPS em PUBLIC_URL.");
-if (process.env.NODE_ENV === "production" && (!publicOrigin || !key))
-  throw Error("Defina PUBLIC_URL ou RENDER_EXTERNAL_URL e YOUTUBE_API_KEY.");
-if (demo && (HOST !== "127.0.0.1" || process.env.NODE_ENV === "production"))
-  throw Error("Configure GOOGLE_CLIENT_ID antes de publicar.");
-const db = new DatabaseSync(
-  process.env.TEST_DB ||
-    (demo ? "demo.db" : process.env.DB_PATH || "karaoke.db"),
+const { GOOGLE_CLIENT_ID: clientId, YOUTUBE_API_KEY: key } = process.env;
+const { HOST, PORT, database, demo, publicOrigin, railway } = serverConfig(
+  process.env,
 );
+let displayOrigin;
+const db = new DatabaseSync(database);
 db.exec(`
 pragma foreign_keys=on;
 create table if not exists users(id text primary key,name text,photo text);
@@ -161,7 +148,7 @@ async function api(req, res, path) {
         value +
         "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" +
         age +
-        (req.headers.origin?.startsWith("https:") ? "; Secure" : ""),
+        (railway || req.headers.origin?.startsWith("https:") ? "; Secure" : ""),
     );
   }
   if (path === "login") {
@@ -360,6 +347,13 @@ async function handle(req, res) {
   const path = req.url.split("?")[0];
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
+  if (path === "/health" && req.method === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "text/plain",
+      "Cache-Control": "no-store",
+    });
+    return res.end("ok");
+  }
   if (files.has(path)) {
     const [data, type] = files.get(path);
     res.writeHead(200, { "Content-Type": type });
@@ -415,7 +409,7 @@ export function startDisplay(host, port) {
   server.on("close", () => tv.close());
   return tv;
 }
-if (tvHost && !demo && !process.env.TEST_DB)
+if (tvHost && !railway && !demo && !process.env.TEST_DB)
   startDisplay(tvHost, Number(process.env.TV_PORT || 3002));
 server.listen(+PORT, HOST, () =>
   console.log("VozAlta http://" + HOST + ":" + server.address().port),

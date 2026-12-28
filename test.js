@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import jsQR from "jsqr";
 import { PNG } from "pngjs";
-process.env.PUBLIC_URL = "https://festa.example";
+import { serverConfig } from "./config.js";
+import { join } from "node:path";
+process.env.NODE_ENV = "test";
+process.env.RAILWAY_ENVIRONMENT_ID = "";
+process.env.RAILWAY_PUBLIC_DOMAIN = "festa.up.railway.app";
+process.env.PUBLIC_URL = "";
 process.env.TEST_DB = ":memory:";
 process.env.PORT = "0";
 process.env.HOST = "127.0.0.1";
@@ -13,6 +18,34 @@ const {
   rankVideos,
   startDisplay,
 } = await import("./server.js");
+test("Railway exige login, domínio e volume persistente", () => {
+  const env = {
+    RAILWAY_ENVIRONMENT_ID: "teste",
+    RAILWAY_PUBLIC_DOMAIN: "festa.up.railway.app",
+    RAILWAY_VOLUME_MOUNT_PATH: "/data",
+    PORT: "8080",
+    HOST: "127.0.0.1",
+    GOOGLE_CLIENT_ID: "teste",
+    YOUTUBE_API_KEY: "teste",
+  };
+  const cfg = serverConfig(env);
+  assert.equal(cfg.database, join("/data", "karaoke.db"));
+  assert.equal(cfg.HOST, "0.0.0.0");
+  assert.equal(cfg.PORT, "8080");
+  assert.equal(cfg.publicOrigin, "https://festa.up.railway.app");
+  assert.equal(
+    serverConfig({ ...env, PUBLIC_URL: "https://festa.example/" }).publicOrigin,
+    "https://festa.example",
+  );
+  for (const key of [
+    "GOOGLE_CLIENT_ID",
+    "YOUTUBE_API_KEY",
+    "RAILWAY_VOLUME_MOUNT_PATH",
+    "RAILWAY_PUBLIC_DOMAIN",
+  ]) {
+    assert.throws(() => serverConfig({ ...env, [key]: "" }));
+  }
+});
 test("Sing King tem prioridade pelo ID mesmo fora dos dez primeiros", () => {
   const items = Array.from({ length: 15 }, (_, i) => ({
     id: { videoId: String(i) },
@@ -30,6 +63,11 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   if (!server.listening)
     await new Promise((ok) => server.once("listening", ok));
   t.after(() => server.close());
+  const health = await fetch(
+    "http://127.0.0.1:" + server.address().port + "/health",
+  );
+  assert.equal(health.status, 200);
+  assert.equal(await health.text(), "ok");
   const lan = startDisplay("127.0.0.1", 0);
   await new Promise((ok) => lan.once("listening", ok));
   function session(target = server) {
@@ -87,7 +125,7 @@ test("permissões, fila concorrente e encerramento", async (t) => {
     png.width,
     png.height,
   ).data;
-  assert.equal(link, "https://festa.example/#" + id);
+  assert.equal(link, "https://festa.up.railway.app/#" + id);
   const phone = session();
   await phone("guest", { id, name: "Lia", password: "1234" }, 401);
   assert.equal(

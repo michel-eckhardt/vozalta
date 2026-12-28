@@ -4,7 +4,7 @@ Karaokê em português para uma festa com uma tela central e vários celulares.
 
 ## Rodar no computador
 
-Use Node.js 22.14 ou superior e pnpm. Na pasta do projeto, rode `pnpm install` e depois `pnpm start`. Abra http://127.0.0.1:3000. Para conferir as regras da fila, rode `pnpm test`.
+Use Node.js 22.x a partir da versão 22.14 e pnpm 10.20.0. Na pasta do projeto, rode `pnpm install` e depois `pnpm start`. Abra http://127.0.0.1:3000. Para conferir as regras da fila, rode `pnpm test`.
 
 Sem GOOGLE_CLIENT_ID, o app aceita perfis por nome apenas na interface de rede local 127.0.0.1. Os grupos de exemplo usam a senha **1234**. Crie seu próprio grupo para testar como anfitrião e abra o convite em uma janela anônima para simular um convidado. Sem chave do YouTube, a demonstração gera um resultado fictício para cada busca. Use Pular para avançar. Os dados de teste ficam em demo.db, separados de karaoke.db.
 
@@ -28,7 +28,18 @@ Os nomes dos grupos, nomes e fotos dos anfitriões e contagens ficam visíveis p
 
 
 
-## Publicar com HTTPS no Render
+## Publicar com HTTPS no Railway
+
+1. No [Railway](https://railway.com/dashboard), crie um projeto a partir do repositório GitHub `michel-eckhardt/vozalta`. Selecione a branch `main` e mantenha uma única réplica do serviço. O arquivo `railway.json` configura Railpack, o comando de início e a verificação em `/health`.
+2. Adicione um [volume persistente](https://docs.railway.com/volumes) ao serviço do app com ponto de montagem `/data`. O VozAlta usa `RAILWAY_VOLUME_MOUNT_PATH` para criar `/data/karaoke.db`. A instalação começa vazia e não copia o banco do computador.
+3. Em **Variables**, cadastre `GOOGLE_CLIENT_ID` e `YOUTUBE_API_KEY` como variáveis privadas. Não envie o arquivo .env. Deixe o Railway fornecer a porta, o domínio e o caminho do volume.
+4. Em **Settings → Networking → Public Networking**, clique em **Generate Domain** e aplique as mudanças. Se o deploy inicial começou antes dessas configurações, refaça o deploy. A inicialização exige as duas credenciais, o domínio e o volume.
+5. No [cliente OAuth do Google](https://console.cloud.google.com/auth/clients), adicione a origem HTTPS exata do serviço em **Origens JavaScript autorizadas**, sem caminho, barra final ou fragmento. Mantenha localhost para testes. Verifique se as contas dos convidados podem acessar o aplicativo.
+6. Abra o site publicado, faça login, crie um grupo e abra o telão. Teste o QR Code pelo celular com o Wi-Fi desligado. O convite usa o domínio HTTPS e o identificador do grupo. O convidado faz login com Google e digita a senha separadamente.
+
+O Railway fornece [as variáveis de ambiente do serviço](https://docs.railway.com/variables/reference). Para usar um domínio próprio, configure também `PUBLIC_URL` com a origem HTTPS e autorize essa origem no Google. Antes da festa, confira o consumo de recursos do plano e a cota do YouTube.
+
+## Alternativa com HTTPS no Render
 
 1. Envie os arquivos do pacote para a raiz de um repositório GitHub privado. Não inclua .env, arquivos .db, .dat ou node_modules.
 2. No [Render](https://dashboard.render.com/), escolha New → Blueprint e conecte o repositório. O render.yaml propõe um serviço Starter pago com 1 GB de disco. Confira os valores antes de confirmar.
