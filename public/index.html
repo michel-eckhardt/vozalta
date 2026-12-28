@@ -8,7 +8,7 @@
   ><link rel="stylesheet" href="/style.css" />
   <script defer src="/icons.js"></script>
   <script defer src="/app.js"></script>
-  <body>
+  <body class="app">
     <svg width="0" height="0" style="position: absolute">
       <defs>
         <pattern id="mesh" width="6" height="6" patternUnits="userSpaceOnUse">
@@ -159,8 +159,11 @@
         <div id="list"></div>
       </div>
       <div id="stage" hidden></div>
-      <footer id="notice"></footer>
     </main>
+    <footer class="wrap">
+      <div id="notice"></div>
+      Feito por <strong>Michel Eckhardt</strong>
+    </footer>
     <dialog>
       <button class="close" aria-label="Fechar" onclick="modal.close()">
         <i data-lucide="x"></i>

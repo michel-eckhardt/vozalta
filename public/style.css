@@ -40,6 +40,15 @@ body {
   width: min(1136px, 90%);
   margin: auto;
 }
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.app > main {
+  flex: 1;
+}
 header {
   border-bottom: 1px solid var(--line);
 }
@@ -295,6 +304,12 @@ footer {
 footer {
   text-align: center;
   padding: 32px 0;
+}
+footer strong {
+  color: var(--ink);
+}
+#notice:not(:empty) {
+  margin-bottom: 12px;
 }
 dialog {
   padding: 32px;
