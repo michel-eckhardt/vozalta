@@ -137,6 +137,16 @@ for (const f of ["dm-sans", "bricolage-grotesque"])
   );
 const google = new OAuth2Client(clientId);
 const catalog = createCatalog(db, key);
+if (key) {
+  const refreshCatalog = () =>
+    catalog
+      .refresh()
+      .catch(() =>
+        console.warn("Não foi possível atualizar o catálogo do YouTube."),
+      );
+  refreshCatalog();
+  setInterval(refreshCatalog, 5 * 60000).unref();
+}
 const recaps = createRecaps(db, demo ? {} : process.env);
 recaps.cleanup();
 if (recaps.ready)
@@ -431,7 +441,9 @@ async function api(req, res, path) {
       return [{ video: "sample", title: q + " • Karaokê (simulação)" }];
     }
     limit("search" + uid, 12);
-    return catalog.search(q);
+    if (!b.details) return catalog.search(q);
+    const result = await catalog.find(q, b.more === true);
+    return { ...result, stats: host ? catalog.stats() : undefined };
   }
   check(path === "add");
   const title =

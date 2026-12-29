@@ -118,6 +118,13 @@ test("permissões, fila concorrente e encerramento", async (t) => {
     song,
   ]);
   assert.equal(calls.length, 1);
+  const shared = await guest("search", { id, query: "Teste", details: true });
+  assert.equal(shared.source, "catalog");
+  assert.equal(shared.stats, undefined);
+  assert.equal(
+    (await host("search", { id, query: "teste", details: true })).stats.saved,
+    3,
+  );
   const [direct] = await host("link", {
     id,
     query: "https://youtu.be/TestVideo02?si=abc",
@@ -210,6 +217,10 @@ test("permissões, fila concorrente e encerramento", async (t) => {
     name: "Outra festa",
     password: "1234",
   });
+  assert.equal(
+    (await guest("search", { ...other, query: "Teste", details: true })).source,
+    "catalog",
+  );
   const [again] = await guest("history", other);
   await guest("add", { ...other, ...again });
   assert.equal((await guest("room", other)).queue[0].video, song.video);
@@ -486,4 +497,144 @@ test("resumos individuais, fila persistente, retentativa e privacidade", async (
     0,
   );
   assert.equal(db.prepare("select summary from recaps").get().summary, null);
+});
+function fixtureVideo(
+  i,
+  title = "São João • Noite de Verão",
+  preferred = false,
+) {
+  return {
+    id: { videoId: "clip" + String(i).padStart(7, "0") },
+    snippet: {
+      title,
+      channelTitle: preferred ? "Sing King" : "Canal",
+      channelId: preferred ? "UCwTRjvjVge51X-ILJ4i22ew" : "other",
+    },
+  };
+}
+test("catálogo encontra trechos, prioriza Sing King, pagina e persiste sem duplicar", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const urls = [];
+  const request = async (url) => {
+    const u = new URL(url);
+    urls.push(u);
+    return Response.json(
+      u.searchParams.has("pageToken")
+        ? { items: [fixtureVideo(0), fixtureVideo(50)] }
+        : {
+            items: Array.from({ length: 50 }, (_, i) =>
+              fixtureVideo(i, undefined, i === 49),
+            ),
+            nextPageToken: "segunda",
+          },
+    );
+  };
+  const first = createCatalog(db, "test", request);
+  assert.equal((await first.find("São João")).rows.length, 50);
+  const second = createCatalog(db, "test", request);
+  const local = await second.find("VERA joã");
+  assert.equal(local.source, "catalog");
+  assert.equal(local.rows[0].preferred, true);
+  assert.equal((await second.find("SAO JOAO karaokê")).rows.length, 50);
+  assert.deepEqual({ ...second.stats() }, { videos: 50, saved: 2 });
+  assert.equal(urls.length, 1);
+  const more = await second.find("sao joao", true);
+  assert.equal(more.rows.length, 51);
+  assert.equal(urls[1].searchParams.get("pageToken"), "segunda");
+  assert.equal(urls[1].searchParams.get("q"), urls[0].searchParams.get("q"));
+  assert.equal(second.stats().videos, 51);
+  assert.equal(
+    second.video(fixtureVideo(50).id.videoId).title,
+    "São João • Noite de Verão",
+  );
+});
+test("poucos resultados consultam a API e continuam disponíveis em caso de falha", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let n = 0;
+  const catalog = createCatalog(db, "test", async () =>
+    ++n === 1
+      ? Response.json({ items: [fixtureVideo(1)] })
+      : new Response(null, { status: 403 }),
+  );
+  await catalog.find("sao joao");
+  const data = await catalog.find("noite");
+  assert.equal(n, 2);
+  assert.equal(data.source, "fallback");
+  assert.equal(data.rows.length, 1);
+  assert.equal(catalog.stats().saved, 0);
+  assert.equal((await catalog.find("sao joao")).source, "catalog");
+  assert.equal((await catalog.find("sao joao", true)).source, "fallback");
+  await assert.rejects(catalog.find("xyz"), /indisponível/);
+});
+test("migra busca antiga, sem publicar vídeos colados por link", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const old = rankVideos([fixtureVideo(1)]);
+  db.exec(
+    "create table yt_cache(k text primary key, value text not null, expires integer not null)",
+  );
+  db.prepare("insert into yt_cache values(?,?,?)").run(
+    "s:são joão karaoke",
+    JSON.stringify(old),
+    Date.now() + 60000,
+  );
+  const catalog = createCatalog(db, "test", async (url) =>
+    url.includes("/videos?")
+      ? Response.json({
+          items: [
+            {
+              id: "privado0001",
+              status: { privacyStatus: "unlisted", embeddable: true },
+              snippet: { title: "Ensaio pessoal" },
+            },
+          ],
+        })
+      : new Response(null, { status: 403 }),
+  );
+  assert.deepEqual(await catalog.search("sao joao"), old);
+  assert.equal((await catalog.link("youtu.be/privado0001")).length, 1);
+  await assert.rejects(catalog.find("ensaio"), /indisponível/);
+  assert.equal(catalog.stats().videos, 1);
+});
+test("renova em lote, remove indisponíveis e expira dados sem renovação", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let now = Date.now(),
+    calls = 0;
+  t.mock.method(Date, "now", () => now);
+  const catalog = createCatalog(db, "test", async (url) => {
+    if (url.includes("/search?"))
+      return Response.json({ items: [1, 2, 3, 4].map((i) => fixtureVideo(i)) });
+    calls++;
+    if (calls > 1) return new Response(null, { status: 503 });
+    assert.equal(new URL(url).searchParams.get("id").split(",").length, 4);
+    return Response.json({
+      items: [1, 2, 3].map((i) => ({
+        id: fixtureVideo(i).id.videoId,
+        status: {
+          privacyStatus: i === 2 ? "unlisted" : "public",
+          embeddable: i !== 3,
+        },
+        snippet: { title: "Título atualizado" },
+      })),
+    });
+  });
+  await catalog.find("sao joao");
+  await catalog.refresh();
+  assert.equal(calls, 0);
+  now += 8 * 86400000;
+  await Promise.all([catalog.refresh(), catalog.refresh()]);
+  assert.equal(calls, 1);
+  assert.equal(catalog.stats().videos, 1);
+  const id = fixtureVideo(1).id.videoId;
+  assert.equal(catalog.video(id).title, "Título atualizado");
+  now += 8 * 86400000;
+  await assert.rejects(catalog.refresh(), /consultar/);
+  assert.ok(catalog.video(id));
+  now += 21 * 86400000;
+  catalog.cleanup();
+  assert.equal(catalog.video(id), null);
+  assert.equal(catalog.stats().videos, 0);
 });

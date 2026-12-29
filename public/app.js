@@ -258,7 +258,7 @@ async function route() {
  <button data-mode="history" aria-pressed="false">${icon("history")}Histórico</button>
  </div>
  <form class="meta" id="search"><input class="grow" aria-label="Artista ou música" placeholder="Artista ou música" required minlength="2" maxlength="2048"><button class="primary" aria-label="Buscar">${icon("search")}</button></form>
- <div class="muted" id="songHint">Busque no YouTube por artista ou música.</div>
+ <div class="muted" id="songHint">${catalogHint}</div>
  <div id="hits" aria-live="polite"></div></div>
  <div class="panel"><h3>Fila de músicas</h3><p class="muted" id="usage"></p><div id="queue"></div></div></div>`;
   $("#search").onsubmit = search;
@@ -356,7 +356,7 @@ function selectMode(mode) {
     mode === "link" ? "Verificar link" : "Buscar",
   );
   $("#songHint").textContent = {
-    search: "Busque no YouTube por artista ou música.",
+    search: catalogHint,
     link: "Cole o endereço de um vídeo do YouTube e confira o resultado antes de adicionar.",
     history:
       "Suas últimas 50 músicas concluídas, incluindo as de outras festas.",
@@ -374,7 +374,49 @@ function search(e) {
   );
   return lookup(url ? "link" : mode, query);
 }
-async function lookup(mode, query) {
+const catalogHint =
+  "Busque por artista ou música. Consultamos o catálogo antes do YouTube.";
+function showHits(container, mode, query, result, limit = 10) {
+  const { rows, source, stats } = result;
+  hits = rows;
+  const labels = {
+    catalog: "Catálogo do VozAlta • Vídeos do YouTube",
+    youtube: "Busca no YouTube",
+    fallback: "YouTube indisponível. Mostrando músicas do catálogo.",
+  };
+  const list =
+    rows
+      .slice(0, limit)
+      .map(
+        (
+          s,
+          i,
+        ) => `<div class="row">${s.video === "sample" ? "" : `<img loading="lazy" class="thumb" alt="" src="https://i.ytimg.com/vi/${esc(s.video)}/default.jpg">`}
+   <div class="grow">${title(s)}<div class="muted ${s.preferred ? "preferred" : ""}">${s.preferred ? "★ " : ""}${esc(s.channelTitle || "Demonstração sem reprodução")}</div>${s.played ? '<div class="muted">' + new Date(s.played).toLocaleDateString("pt-BR") + "</div>" : ""}</div>
+   <button class="primary" aria-label="Adicionar à fila" onclick="add(${i},this)">${icon("plus")}</button></div>`,
+      )
+      .join("") ||
+    (mode === "history"
+      ? "Nenhuma música disponível. Seu histórico começa quando um vídeo toca até o fim."
+      : "Nenhuma música encontrada.");
+  container.innerHTML =
+    (source
+      ? `<div class="catalogInfo"><strong>${labels[source]}</strong>
+ ${stats ? `<div class="muted">Todos os grupos · ${stats.videos} ${stats.videos === 1 ? "vídeo" : "vídeos"} · ${stats.saved} ${stats.saved === 1 ? "busca local" : "buscas locais"} sem consultar a API</div>` : ""}
+ ${result.canSearchMore ? '<button class="outline" id="moreYouTube">Buscar mais no YouTube</button>' : ""}</div>`
+      : "") + list;
+  const more = container.querySelector("#moreYouTube");
+  if (more) more.onclick = () => lookup("search", query, true);
+  if (rows.length > limit) {
+    const expand = document.createElement("button");
+    expand.className = "outline";
+    expand.textContent = "Mostrar mais resultados";
+    expand.onclick = () => showHits(container, mode, query, result, limit + 10);
+    container.append(expand);
+  }
+  icons();
+}
+async function lookup(mode, query, more = false) {
   const version = ++lookupVersion,
     container = $("#hits"),
     btn = $("#search button");
@@ -384,26 +426,24 @@ async function lookup(mode, query) {
       ? "Carregando histórico…"
       : mode === "link"
         ? "Verificando vídeo…"
-        : "Buscando…";
+        : more
+          ? "Buscando no YouTube…"
+          : "Buscando…";
   try {
-    const data = await api(mode, { id, query });
+    const data = await api(mode, {
+      id,
+      query,
+      details: mode === "search",
+      more,
+    });
     if (!container.isConnected || version !== lookupVersion) return;
-    hits = data;
-    container.innerHTML =
-      data
-        .map(
-          (
-            s,
-            i,
-          ) => `<div class="row">${s.video === "sample" ? "" : `<img class="thumb" alt="" src="https://i.ytimg.com/vi/${esc(s.video)}/default.jpg">`}
-   <div class="grow">${title(s)}<div class="muted ${s.preferred ? "preferred" : ""}">${s.preferred ? "★ " : ""}${esc(s.channelTitle || "Demonstração sem reprodução")}</div>${s.played ? '<div class="muted">' + new Date(s.played).toLocaleDateString("pt-BR") + "</div>" : ""}</div>
-   <button class="primary" aria-label="Adicionar à fila" onclick="add(${i},this)">${icon("plus")}</button></div>`,
-        )
-        .join("") ||
-      (mode === "history"
-        ? "Nenhuma música disponível. Seu histórico começa quando um vídeo toca até o fim."
-        : "Nenhuma música encontrada.");
-    icons();
+    showHits(
+      container,
+      mode,
+      query,
+      Array.isArray(data) ? { rows: data } : data,
+      mode === "history" ? 50 : 10,
+    );
   } catch (e) {
     if (version === lookupVersion) container.textContent = e.message;
   } finally {
