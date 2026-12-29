@@ -638,3 +638,156 @@ test("renova em lote, remove indisponíveis e expira dados sem renovação", asy
   assert.equal(catalog.video(id), null);
   assert.equal(catalog.stats().videos, 0);
 });
+
+import { singKing } from "./channels.js";
+function syncFixture(t) {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  let time = Date.now();
+  t.mock.method(Date, "now", () => time);
+  const calls = [];
+  const options = {};
+  const request = async (url) => {
+    const u = new URL(url),
+      page = u.searchParams.get("pageToken");
+    const resource = u.pathname.split("/").pop();
+    calls.push([resource, page]);
+    if (resource === "channels") {
+      assert.equal(u.searchParams.get("forHandle"), "@singkingkaraoke");
+      return Response.json({
+        items: [
+          {
+            id: options.wrong ? "wrong" : singKing,
+            contentDetails: { relatedPlaylists: { uploads: "uploads" } },
+          },
+        ],
+      });
+    }
+    if (resource === "playlistItems") {
+      assert.equal(u.searchParams.get("playlistId"), "uploads");
+      assert.equal(u.searchParams.get("maxResults"), "50");
+      if (options.invalid && page)
+        return Response.json(
+          { error: { errors: [{ reason: "invalidPageToken" }] } },
+          { status: 400 },
+        );
+      const ids = page ? [11, 12] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+      return Response.json({
+        items: ids.map((i) => ({
+          contentDetails: { videoId: fixtureVideo(i).id.videoId },
+        })),
+        nextPageToken: page ? undefined : "page2",
+      });
+    }
+    assert.equal(resource, "videos");
+    if (options.fail) return new Response(null, { status: 503 });
+    const items = u.searchParams
+      .get("id")
+      .split(",")
+      .map((id) => {
+        const i = Number(id.slice(4));
+        return {
+          id,
+          snippet: {
+            title:
+              i === 4
+                ? "Entrevista"
+                : i === 5
+                  ? "Mini Karaoke"
+                  : "Canção " + i + " (Karaoke Version)",
+            channelTitle: "Sing King",
+            channelId: i === 6 ? "other" : singKing,
+            liveBroadcastContent: i === 7 ? "upcoming" : "none",
+          },
+          status: {
+            embeddable: i !== 2 && !(options.block && i === 1),
+            privacyStatus: i === 3 ? "unlisted" : "public",
+          },
+          contentDetails: {
+            regionRestriction:
+              i === 8
+                ? { blocked: ["BR"] }
+                : i === 9
+                  ? { allowed: ["US"] }
+                  : undefined,
+          },
+        };
+      });
+    return Response.json({ items });
+  };
+  const restart = () => createCatalog(db, "test", request);
+  return {
+    calls,
+    options,
+    restart,
+    advance: (ms) => (time += ms),
+    catalog: restart(),
+    db,
+  };
+}
+test("canal público sincroniza em páginas, filtra, retoma e revisa os vídeos", async (t) => {
+  const { catalog, advance, options, calls, restart } = syncFixture(t);
+  await Promise.all([catalog.channels.tick(), catalog.channels.tick()]);
+  assert.equal(calls.length, 3);
+  assert.equal(catalog.stats().videos, 2);
+  assert.equal(catalog.channels.status()[0].phase, "syncing");
+  const resumed = restart();
+  advance(1100);
+  await resumed.channels.tick();
+  const [s] = resumed.channels.status();
+  assert.equal(s.checked, 12);
+  assert.equal(s.accepted, 4);
+  assert.equal(s.phase, "ready");
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls[3], ["playlistItems", "page2"]);
+  assert.equal((await resumed.find("cancao")).source, "catalog");
+  assert.ok(resumed.video(fixtureVideo(1).id.videoId).preferred);
+  await resumed.channels.tick();
+  assert.equal(calls.length, 5);
+  options.block = true;
+  advance(86400001);
+  await resumed.channels.tick();
+  assert.equal(resumed.stats().videos, 3);
+  assert.equal(resumed.channels.status()[0].lastFull, s.lastFull);
+  assert.equal(resumed.channels.status()[0].phase, "ready");
+  advance(7 * 86400000);
+  await resumed.channels.tick();
+  assert.equal(resumed.channels.status()[0].phase, "syncing");
+  advance(1100);
+  await resumed.channels.tick();
+  assert.equal(resumed.channels.status()[0].accepted, 3);
+  assert.equal(resumed.stats().videos, 3);
+  assert.ok(calls.every(([name]) => name !== "search"));
+});
+test("falha na API preserva as músicas e o cursor, com espera e recuperação de token inválido", async (t) => {
+  const { catalog, options, advance, calls, restart } = syncFixture(t);
+  await catalog.channels.tick();
+  advance(1100);
+  options.fail = true;
+  await assert.rejects(catalog.channels.tick());
+  assert.equal(catalog.stats().videos, 2);
+  assert.equal(catalog.channels.status()[0].phase, "retry");
+  const c = restart();
+  await c.channels.tick();
+  assert.equal(calls.length, 5);
+  advance(60001);
+  options.fail = false;
+  options.invalid = true;
+  await assert.rejects(c.channels.tick());
+  assert.deepEqual(calls.at(-1), ["playlistItems", "page2"]);
+  advance(120001);
+  options.invalid = false;
+  await c.channels.tick();
+  assert.equal(c.stats().videos, 2);
+  advance(1100);
+  await c.channels.tick();
+  assert.equal(c.channels.status()[0].accepted, 4);
+});
+test("não sincroniza sem chave ou se o identificador mudar de dono", async (t) => {
+  const { catalog, db, options, calls } = syncFixture(t);
+  await createCatalog(db, "", () => assert.fail()).channels.tick();
+  options.wrong = true;
+  await assert.rejects(catalog.channels.tick(), /Playlist/);
+  assert.equal(calls.length, 1);
+  assert.equal(catalog.stats().videos, 0);
+});

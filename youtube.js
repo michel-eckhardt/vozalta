@@ -1,5 +1,5 @@
+import { createChannelSync, singKing } from "./channels.js";
 const day = 86400000;
-const singKing = "UCwTRjvjVge51X-ILJ4i22ew";
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
 }
@@ -63,9 +63,12 @@ function terms(text) {
     .filter((word) => word && word !== "karaoke");
 }
 function playable(raw) {
+  const region = raw.contentDetails?.regionRestriction;
   return (
     raw.status?.embeddable &&
     raw.status.privacyStatus !== "private" &&
+    !region?.blocked?.includes("BR") &&
+    (!region?.allowed || region.allowed.includes("BR")) &&
     raw.snippet?.liveBroadcastContent !== "upcoming"
   );
 }
@@ -174,6 +177,17 @@ export function createCatalog(db, key, request = fetch) {
         });
       } catch {
         fail("O YouTube não respondeu. Tente de novo.", 503);
+      }
+      if (
+        !response.ok &&
+        resource === "playlistItems" &&
+        response.status === 400
+      ) {
+        const data = await response.json().catch(() => null);
+        throw Object.assign(Error("Falha ao consultar playlist."), {
+          invalidPageToken:
+            data?.error?.errors?.[0]?.reason === "invalidPageToken",
+        });
       }
       if (!response.ok)
         fail(
@@ -294,7 +308,7 @@ export function createCatalog(db, key, request = fetch) {
         .all(Date.now() - 7 * day);
       if (!batch.length) return;
       const { items } = await load("videos", {
-        part: "snippet,status",
+        part: "snippet,status,contentDetails",
         id: batch.map((r) => r.video).join(","),
       });
       transaction(() => {
@@ -322,7 +336,7 @@ export function createCatalog(db, key, request = fetch) {
     const missing = ids.filter((id) => !found.has(id));
     if (missing.length) {
       const { items } = await load("videos", {
-        part: "snippet,status",
+        part: "snippet,status,contentDetails",
         id: missing.join(","),
       });
       for (const raw of items) {
@@ -340,5 +354,30 @@ export function createCatalog(db, key, request = fetch) {
       fail("Vídeo indisponível ou sem permissão para reprodução no telão.");
     return [row];
   }
-  return { video, search, find, stats, refresh, link, lookup, cleanup };
+  const channels = createChannelSync(db, {
+    load,
+    transaction,
+    enabled: !!key,
+    accept(id, raw, music, now) {
+      if (!raw || !playable(raw) || raw.status.privacyStatus !== "public") {
+        remove.run(id);
+        forget.run("v:" + id);
+        return false;
+      }
+      if (!music) return false;
+      store(item(raw), now);
+      return true;
+    },
+  });
+  return {
+    video,
+    search,
+    find,
+    stats,
+    refresh,
+    link,
+    lookup,
+    cleanup,
+    channels,
+  };
 }

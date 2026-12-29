@@ -59,8 +59,48 @@ function help() {
     "Como funciona",
     `<p><b>1. Entre na festa</b><br>Faça login, escolha um grupo e digite a senha que o anfitrião compartilhou. Você também pode criar seu grupo.</p>
  <p><b>2. Escolha o repertório</b><br>Pesquise por artista ou música. Acrescentamos “karaoke” à busca no YouTube. Cada convidado pode ter duas músicas por grupo, incluindo a que está tocando. O anfitrião pode adicionar quantas quiser.</p>
- <p><b>3. Solte a voz</b><br>O anfitrião abre o link do telão na TV. Uma contagem de 10 segundos anuncia cada música. Ao terminar o vídeo, a fila avança. Só o anfitrião pode pular músicas.</p><button class="primary" onclick="modal.close()">Entendi</button>`,
+ <p><b>3. Solte a voz</b><br>O anfitrião abre o link do telão na TV. Uma contagem de 10 segundos anuncia cada música. Ao terminar o vídeo, a fila avança. Só o anfitrião pode pular músicas.</p>
+ <div id="channelStatus" hidden></div><button class="primary" onclick="modal.close()">Entendi</button>`,
   );
+  const panel = $("#channelStatus");
+  api("channel-status")
+    .then((channels) => {
+      if (!panel.isConnected || !channels.length) return;
+      panel.className = "catalogInfo";
+      panel.innerHTML =
+        "<strong>Canais do catálogo</strong>" +
+        channels
+          .map((c) => {
+            const counts =
+              c.accepted.toLocaleString("pt-BR") +
+              " de " +
+              c.checked.toLocaleString("pt-BR") +
+              " vídeos elegíveis para o telão";
+            const update = c.updated
+              ? new Date(c.updated).toLocaleString("pt-BR", {
+                  dateStyle: "short",
+                  timeStyle: "short",
+                })
+              : "";
+            const message = {
+              pending: "Aguardando a primeira atualização.",
+              syncing: "Sincronizando · " + counts + " até agora.",
+              retry: "Atualização adiada. Nova tentativa automática.",
+              ready:
+                "Última varredura completa · " +
+                counts +
+                ". Atualizado em " +
+                update +
+                ".",
+            }[c.phase];
+            return `<p><b>${esc(c.handle)}</b><br>${esc(message)}</p>`;
+          })
+          .join("");
+      panel.hidden = false;
+    })
+    .catch(() => {
+      /* A ajuda permanece disponível offline. */
+    });
 }
 const colors = ["#ff9fc0", "#94dfc4", "#ffda68"];
 function cover(i) {

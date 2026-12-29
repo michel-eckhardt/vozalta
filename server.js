@@ -137,6 +137,18 @@ for (const f of ["dm-sans", "bricolage-grotesque"])
   );
 const google = new OAuth2Client(clientId);
 const catalog = createCatalog(db, key);
+if (key && !process.env.TEST_DB) {
+  const syncChannels = () =>
+    catalog.channels
+      .tick()
+      .catch(() =>
+        console.warn(
+          "Sincronização de canais adiada. Nova tentativa automática.",
+        ),
+      );
+  syncChannels();
+  setInterval(syncChannels, 1000).unref();
+}
 if (key) {
   const refreshCatalog = () =>
     catalog
@@ -232,6 +244,7 @@ async function api(req, res, path) {
     check(raw.length <= 16000);
   }
   const b = JSON.parse(raw);
+  if (path === "channel-status") return key ? catalog.channels.status() : [];
   if (path === "pair") {
     limit("tv-pair:" + req.socket.remoteAddress, 8);
     limit("tv-pair-total", 40);
