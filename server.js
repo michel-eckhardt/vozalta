@@ -429,6 +429,27 @@ async function api(req, res, path) {
     advance(id, b.song);
     return {};
   }
+  if (path === "remove") {
+    check(Number.isSafeInteger(b.song) && b.song > 0, "Pedido inválido.", 400);
+    const order = one(
+      "select uid from songs where room=? and id=?",
+      id,
+      b.song,
+    );
+    check(order, "Esse pedido não está mais na fila.", 409);
+    check(
+      host || order.uid === uid,
+      "Você só pode remover seus próprios pedidos.",
+    );
+    const removed = run(
+      "delete from songs where room=? and id=? and id>(select min(id) from songs where room=?)",
+      id,
+      b.song,
+      id,
+    );
+    check(removed.changes, "Esse pedido não está mais na espera.", 409);
+    return {};
+  }
   if (path === "history") {
     limit("history" + uid, 30);
     const rows = all(

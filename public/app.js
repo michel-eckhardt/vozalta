@@ -59,7 +59,7 @@ function help() {
     "Como funciona",
     `<p><b>1. Entre na festa</b><br>Faça login, escolha um grupo e digite a senha que o anfitrião compartilhou. Você também pode criar seu grupo.</p>
  <p><b>2. Escolha o repertório</b><br>Use Karaokê para buscar versões para cantar, Qualquer vídeo para pesquisar livremente no YouTube ou Colar link para adicionar um vídeo pelo endereço. Cada convidado pode ter dois pedidos por grupo, incluindo o que está tocando. O anfitrião pode adicionar quantos quiser.</p>
- <p><b>3. Solte a voz</b><br>O anfitrião abre o link do telão na TV. Uma contagem de 10 segundos anuncia cada música. Ao terminar o vídeo, a fila avança. Só o anfitrião pode pular músicas.</p>
+ <p><b>3. Solte a voz</b><br>O anfitrião abre o link do telão na TV. Uma contagem de 10 segundos anuncia cada música. Ao terminar o vídeo, a fila avança. Use a lixeira para remover seus pedidos em espera. O anfitrião pode remover qualquer pedido em espera e é o único que pode pular a música atual.</p>
  <div id="channelStatus" hidden></div><button class="primary" onclick="modal.close()">Entendi</button>`,
   );
   const panel = $("#channelStatus");
@@ -520,6 +520,22 @@ async function skip(song) {
   await api("skip", { id, song });
   await sync();
 }
+function confirmRemoval(song) {
+  const group = id;
+  show(
+    "Remover da fila?",
+    `<p class="removalInfo"><strong>${title(song)}</strong><br>Pedido de ${esc(song.name)}</p>
+     <form><button type="button" class="outline" onclick="modal.close()">Cancelar</button>
+     <button class="primary removeConfirm">${icon("trash-2")} Remover da fila</button></form>`,
+    async () => {
+      await api("remove", { id: group, song: song.id });
+      if (id !== group) return;
+      if (modal.open && $(".removeConfirm")) modal.close();
+      await sync();
+      alertUser("Pedido removido da fila.");
+    },
+  );
+}
 let request = 0;
 async function sync() {
   const seq = ++request,
@@ -570,11 +586,19 @@ async function sync() {
     : "";
   $("#queue").innerHTML =
     queue
-      .map((s, i) => `<div class="row"><span>${i + 1}</span>${item(s)}</div>`)
+      .map(
+        (s, i) => `<div class="row"><span>${i + 1}</span>${item(s)}
+        ${room.host || s.uid === state.user.id ? `<button class="removeSong" title="Remover da fila" aria-label="Remover ${title(s)} da fila" data-index="${i}">${icon("trash-2")}</button>` : ""}</div>`,
+      )
       .join("") ||
     '<div class="empty">' +
       (first ? "Ninguém na espera." : "Escolha a primeira música!") +
       "</div>";
+  $("#queue")
+    .querySelectorAll(".removeSong")
+    .forEach((button) => {
+      button.onclick = () => confirmRemoval(queue[button.dataset.index]);
+    });
   icons();
 }
 window.onhashchange = route;

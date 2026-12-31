@@ -58,6 +58,8 @@ Em **Usar o link direto**, o anfitrião também pode abrir o player no computado
 
 ## Escolher música
 
+O ícone de lixeira ao lado de cada pedido em espera permite removê-lo após confirmação. O anfitrião pode remover qualquer pedido em espera. Convidados podem remover apenas os próprios. A remoção libera a vaga e não registra uma apresentação. Para avançar a música no topo, apenas o anfitrião pode usar **Pular**.
+
 - **Karaokê** consulta primeiro o catálogo compartilhado pelos grupos. Aceita partes do título ou do nome do canal, em qualquer ordem, sem distinguir acentos ou maiúsculas. O Sing King tem prioridade. Uma busca já feita nas últimas 24 horas ou com pelo menos três correspondências locais dispensa a consulta ao YouTube. Se houver poucos resultados, o app tenta completar a lista no YouTube e mantém as opções locais em caso de falha.
 - **Qualquer vídeo** pesquisa o texto digitado no YouTube sem acrescentar “karaoke”. A busca usa a mesma cota de pesquisa, preserva a ordem do YouTube e mantém resultados em cache separado por 24 horas. Os vídeos precisam permitir incorporação.
 - **Mostrar mais resultados** exibe mais dez itens já carregados. **Buscar mais no YouTube** faz uma nova consulta para a mesma pesquisa, avançando para a página seguinte quando houver. Cada página pode trazer até 50 vídeos. Os vídeos são identificados pelo ID do YouTube, sem duplicação.

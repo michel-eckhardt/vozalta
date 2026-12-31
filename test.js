@@ -225,6 +225,45 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   await guest("add", { ...other, ...again });
   assert.equal((await guest("room", other)).queue[0].video, song.video);
   assert.equal(calls.length, 2);
+  await t.test(
+    "remoção respeita autoria, grupo, ordem e música no palco",
+    async () => {
+      const owner = guest,
+        requester = host,
+        viewer = session();
+      await viewer("login", { name: "Bia" });
+      for (const member of [requester, viewer])
+        await member("join", { ...other, password: "1234" });
+      const enqueue = () => requester("add", { ...other, ...song });
+      const queueOf = async () => (await owner("room", other)).queue;
+      await enqueue();
+      await enqueue();
+      const [playing, a, b] = await queueOf();
+      const target = { ...other, song: a.id };
+      await session()("remove", target, 401);
+      await viewer("remove", { ...target, uid: a.uid, host: true }, 403);
+      const separate = await requester("create", {
+        name: "Grupo separado",
+        password: "9876",
+      });
+      await requester("remove", { ...separate, song: a.id }, 409);
+      await owner("remove", { ...other, song: playing.id }, 409);
+      await owner("remove", { ...other, song: null }, 400);
+      assert.deepEqual(await queueOf(), [playing, a, b]);
+      await requester("remove", target);
+      await owner("remove", target, 409);
+      assert.deepEqual(await queueOf(), [playing, b]);
+      await enqueue();
+      const last = (await queueOf())[2];
+      await owner("remove", { ...other, song: last.id });
+      assert.deepEqual(await queueOf(), [playing, b]);
+      assert.equal((await owner("recap", other)).total, 0);
+      assert.deepEqual(await requester("history", other), []);
+      await owner("skip", { ...other, song: playing.id });
+      await requester("remove", { ...other, song: b.id }, 409);
+      assert.deepEqual(await queueOf(), [b]);
+    },
+  );
 });
 
 import vm from "node:vm";
