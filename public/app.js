@@ -58,7 +58,7 @@ function help() {
   show(
     "Como funciona",
     `<p><b>1. Entre na festa</b><br>Faça login, escolha um grupo e digite a senha que o anfitrião compartilhou. Você também pode criar seu grupo.</p>
- <p><b>2. Escolha o repertório</b><br>Pesquise por artista ou música. Acrescentamos “karaoke” à busca no YouTube. Cada convidado pode ter duas músicas por grupo, incluindo a que está tocando. O anfitrião pode adicionar quantas quiser.</p>
+ <p><b>2. Escolha o repertório</b><br>Use Karaokê para buscar versões para cantar, Qualquer vídeo para pesquisar livremente no YouTube ou Colar link para adicionar um vídeo pelo endereço. Cada convidado pode ter dois pedidos por grupo, incluindo o que está tocando. O anfitrião pode adicionar quantos quiser.</p>
  <p><b>3. Solte a voz</b><br>O anfitrião abre o link do telão na TV. Uma contagem de 10 segundos anuncia cada música. Ao terminar o vídeo, a fila avança. Só o anfitrião pode pular músicas.</p>
  <div id="channelStatus" hidden></div><button class="primary" onclick="modal.close()">Entendi</button>`,
   );
@@ -293,7 +293,8 @@ async function route() {
  <div id="now"></div>
  <h3>Escolher música</h3>
  <div class="songOptions" role="group" aria-label="Escolher música">
- <button data-mode="search" aria-pressed="true">${icon("search")}Buscar</button>
+ <button data-mode="search" aria-pressed="true">${icon("mic")}Karaokê</button>
+ <button data-mode="video" aria-pressed="false">${icon("play")}Qualquer vídeo</button>
  <button data-mode="link" aria-pressed="false">${icon("link")}Colar link</button>
  <button data-mode="history" aria-pressed="false">${icon("history")}Histórico</button>
  </div>
@@ -363,7 +364,6 @@ async function closeGroup() {
   );
   if (data.html) $(".recapPreview").srcdoc = data.html;
 }
-let hits = [];
 function title(s) {
   return esc(
     s.title
@@ -387,7 +387,11 @@ function selectMode(mode) {
   input.value = "";
   input.inputMode = mode === "link" ? "url" : "text";
   input.placeholder =
-    mode === "link" ? "Cole o link do YouTube" : "Artista ou música";
+    mode === "link"
+      ? "Cole o link do YouTube"
+      : mode === "video"
+        ? "Pesquisar no YouTube"
+        : "Artista ou música";
   input.setAttribute("aria-label", input.placeholder);
   button.disabled = false;
   button.innerHTML = icon(mode === "link" ? "arrow-right" : "search");
@@ -397,6 +401,8 @@ function selectMode(mode) {
   );
   $("#songHint").textContent = {
     search: catalogHint,
+    video:
+      "Pesquise no YouTube sem adicionar “karaoke”. Só aparecem vídeos com reprodução permitida no telão.",
     link: "Cole o endereço de um vídeo do YouTube e confira o resultado antes de adicionar.",
     history:
       "Suas últimas 50 músicas concluídas, incluindo as de outras festas.",
@@ -418,11 +424,13 @@ const catalogHint =
   "Busque por artista ou música. Consultamos o catálogo antes do YouTube.";
 function showHits(container, mode, query, result, limit = 10) {
   const { rows, source, stats } = result;
-  hits = rows;
   const labels = {
-    catalog: "Catálogo do VozAlta • Vídeos do YouTube",
+    catalog:
+      mode === "video"
+        ? "YouTube • Busca salva"
+        : "Catálogo do VozAlta • Vídeos do YouTube",
     youtube: "Busca no YouTube",
-    fallback: "YouTube indisponível. Mostrando músicas do catálogo.",
+    fallback: "YouTube indisponível. Mostrando resultados salvos.",
   };
   const list =
     rows
@@ -430,10 +438,9 @@ function showHits(container, mode, query, result, limit = 10) {
       .map(
         (
           s,
-          i,
         ) => `<div class="row">${s.video === "sample" ? "" : `<img loading="lazy" class="thumb" alt="" src="https://i.ytimg.com/vi/${esc(s.video)}/default.jpg">`}
    <div class="grow">${title(s)}<div class="muted ${s.preferred ? "preferred" : ""}">${s.preferred ? "★ " : ""}${esc(s.channelTitle || "Demonstração sem reprodução")}</div>${s.played ? '<div class="muted">' + new Date(s.played).toLocaleDateString("pt-BR") + "</div>" : ""}</div>
-   <button class="primary" aria-label="Adicionar à fila" onclick="add(${i},this)">${icon("plus")}</button></div>`,
+   <button class="primary" aria-label="Adicionar à fila">${icon("plus")}</button></div>`,
       )
       .join("") ||
     (mode === "history"
@@ -446,7 +453,10 @@ function showHits(container, mode, query, result, limit = 10) {
  ${result.canSearchMore ? '<button class="outline" id="moreYouTube">Buscar mais no YouTube</button>' : ""}</div>`
       : "") + list;
   const more = container.querySelector("#moreYouTube");
-  if (more) more.onclick = () => lookup("search", query, true);
+  if (more) more.onclick = () => lookup(mode, query, true);
+  container.querySelectorAll(".row button").forEach((button, i) => {
+    button.onclick = () => add(rows[i], button, mode === "link" ? query : null);
+  });
   if (rows.length > limit) {
     const expand = document.createElement("button");
     expand.className = "outline";
@@ -470,10 +480,11 @@ async function lookup(mode, query, more = false) {
           ? "Buscando no YouTube…"
           : "Buscando…";
   try {
-    const data = await api(mode, {
+    const data = await api(mode === "video" ? "search" : mode, {
       id,
       query,
-      details: mode === "search",
+      general: mode === "video",
+      details: mode === "search" || mode === "video",
       more,
     });
     if (!container.isConnected || version !== lookupVersion) return;
@@ -490,12 +501,17 @@ async function lookup(mode, query, more = false) {
     if (version === lookupVersion) btn.disabled = false;
   }
 }
-async function add(i, btn) {
+async function add(song, btn, link) {
   btn.disabled = true;
   try {
-    await api("add", { id, ...hits[i] });
+    await api("add", { id, ...song });
+    if (link && btn.isConnected) {
+      const input = $("#search input");
+      if (input.value.trim() === link) input.value = "";
+      $("#hits").replaceChildren();
+    }
     await sync();
-    alertUser("Música adicionada à fila!");
+    alertUser("Pedido adicionado à fila!");
   } finally {
     btn.disabled = false;
   }

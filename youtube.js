@@ -218,19 +218,25 @@ export function createCatalog(db, key, request = fetch) {
       .all(Date.now() - 28 * day, ...words, words.join(" "))
       .map((r) => JSON.parse(r.value));
   }
-  async function find(input, more = false) {
+  async function find(input, more = false, general = false) {
     const words = terms(input);
-    if (!words.length) fail("Digite o artista ou o título da música.");
-    const cacheKey = "q:" + words.join(" ");
+    if (!general && !words.length)
+      fail("Digite o artista ou o título da música.");
+    const cacheKey = general
+      ? "all:" + input.trim().replace(/\s+/g, " ").toLowerCase()
+      : "q:" + words.join(" ");
     const cached = get(cacheKey);
-    const exact = (cached || []).map(publicVideo).filter(Boolean);
-    const local = unique([...exact, ...localMatches(words)]);
+    const exact = (cached || [])
+      .map(general ? video : publicVideo)
+      .filter(Boolean);
+    const local = general ? exact : unique([...exact, ...localMatches(words)]);
     function result(rows, source) {
-      transaction(() => {
-        const now = Date.now();
-        for (const r of rows) touch.run(now, r.video);
-        if (source === "catalog") saved.run();
-      });
+      if (!general)
+        transaction(() => {
+          const now = Date.now();
+          for (const r of rows) touch.run(now, r.video);
+          if (source === "catalog") saved.run();
+        });
       return {
         rows,
         source,
@@ -248,7 +254,9 @@ export function createCatalog(db, key, request = fetch) {
       .replace(/\s+/g, " ")
       .replace(/\bkaraok[eê](?=\s|$)/gu, "karaoke");
     const next = more && cached && get("page:" + cacheKey);
-    const query = next?.q || (/\bkaraoke\b/.test(q) ? q : q + " karaoke");
+    const query =
+      next?.q ||
+      (general ? input.trim() : /\bkaraoke\b/.test(q) ? q : q + " karaoke");
     let page;
     try {
       page = await load("search", {
@@ -264,10 +272,13 @@ export function createCatalog(db, key, request = fetch) {
       if (local.length) return result(local, "fallback");
       throw error;
     }
-    const rows = unique(page.items.map(item));
+    const rows = general ? page.items.map(item) : unique(page.items.map(item));
     transaction(() => {
       const now = Date.now();
-      for (const row of rows) store(row, now);
+      for (const row of rows) {
+        if (general) save("v:" + row.video, row);
+        else store(row, now);
+      }
       const ids = rows.map((r) => r.video);
       save(
         cacheKey,
@@ -277,13 +288,11 @@ export function createCatalog(db, key, request = fetch) {
         save("page:" + cacheKey, { q: query, token: page.nextPageToken });
       else forget.run("page:" + cacheKey);
     });
-    return result(
-      unique([
-        ...rows,
-        ...local.filter((l) => !rows.some((r) => r.video === l.video)),
-      ]),
-      "youtube",
-    );
+    const merged = [
+      ...rows,
+      ...local.filter((l) => !rows.some((r) => r.video === l.video)),
+    ];
+    return result(general ? merged : unique(merged), "youtube");
   }
   async function search(input) {
     return (await find(input)).rows.slice(0, 10);

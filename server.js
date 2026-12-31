@@ -449,14 +449,21 @@ async function api(req, res, path) {
   }
   if (path === "search") {
     const q = clean(b.query, 2, 100);
+    const general = b.general === true;
     if (!key) {
       check(demo, "A busca do YouTube precisa de uma chave de API.", 503);
-      return [{ video: "sample", title: q + " • Karaokê (simulação)" }];
+      return [
+        {
+          video: "sample",
+          title:
+            q + (general ? " • Vídeo (simulação)" : " • Karaokê (simulação)"),
+        },
+      ];
     }
     limit("search" + uid, 12);
-    if (!b.details) return catalog.search(q);
-    const result = await catalog.find(q, b.more === true);
-    return { ...result, stats: host ? catalog.stats() : undefined };
+    if (!b.details && !general) return catalog.search(q);
+    const result = await catalog.find(q, b.more === true, general);
+    return { ...result, stats: host && !general ? catalog.stats() : undefined };
   }
   check(path === "add");
   const title =

@@ -791,3 +791,44 @@ test("não sincroniza sem chave ou se o identificador mudar de dono", async (t) 
   assert.equal(calls.length, 1);
   assert.equal(catalog.stats().videos, 0);
 });
+
+test("busca livre preserva a consulta e a ordem, sem misturar cache, paginação ou catálogo de karaokê", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const urls = [];
+  const c = createCatalog(db, "test", async (url) => {
+    const params = new URL(url).searchParams;
+    urls.push(params);
+    assert.equal(params.get("videoEmbeddable"), "true");
+    assert.equal(params.get("videoSyndicated"), "true");
+    if (params.get("q") === "receita karaoke")
+      return Response.json({ items: [fixtureVideo(10, "Receita karaoke")] });
+    return Response.json(
+      params.has("pageToken")
+        ? { items: [fixtureVideo(4, "Outra receita")] }
+        : {
+            items: [
+              fixtureVideo(1, "Receita"),
+              fixtureVideo(2, "Receita 2", true),
+              fixtureVideo(3, "Receita 3"),
+            ],
+            nextPageToken: "geral",
+          },
+    );
+  });
+  const first = await c.find("Receita", false, true);
+  assert.equal(urls[0].get("q"), "Receita");
+  assert.equal(first.rows[0].title, "Receita");
+  assert.equal(c.video(first.rows[0].video).title, "Receita");
+  assert.equal(c.stats().videos, 0);
+  assert.equal((await c.find("receita", false, true)).source, "catalog");
+  assert.equal(urls.length, 1);
+  assert.equal((await c.find("receita")).rows[0].title, "Receita karaoke");
+  assert.equal(urls[1].get("q"), "receita karaoke");
+  assert.equal(c.stats().videos, 1);
+  const next = await c.find("Receita", true, true);
+  assert.equal(urls[2].get("pageToken"), "geral");
+  assert.equal(urls[2].get("q"), "Receita");
+  assert.equal(next.rows[0].title, "Outra receita");
+  assert.equal(c.stats().videos, 1);
+});
