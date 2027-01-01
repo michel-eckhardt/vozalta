@@ -301,7 +301,7 @@ async function route() {
  <form class="meta" id="search"><input class="grow" aria-label="Artista ou música" placeholder="Artista ou música" required minlength="2" maxlength="2048"><button class="primary" aria-label="Buscar">${icon("search")}</button></form>
  <div class="muted" id="songHint">${catalogHint}</div>
  <div id="hits" aria-live="polite"></div></div>
- <div class="panel"><h3>Fila de músicas</h3><p class="muted" id="usage"></p><div id="queue"></div></div></div>`;
+ <div class="panel"><h3>Fila de músicas</h3><p class="muted" id="usage"></p><p class="muted">Karaokê tem prioridade entre os pedidos em espera.</p><div id="queue"></div></div></div>`;
   $("#search").onsubmit = search;
   document
     .querySelectorAll(".songOptions button")
@@ -455,7 +455,7 @@ function showHits(container, mode, query, result, limit = 10) {
   const more = container.querySelector("#moreYouTube");
   if (more) more.onclick = () => lookup(mode, query, true);
   container.querySelectorAll(".row button").forEach((button, i) => {
-    button.onclick = () => add(rows[i], button, mode === "link" ? query : null);
+    button.onclick = () => add(rows[i], button, mode, query);
   });
   if (rows.length > limit) {
     const expand = document.createElement("button");
@@ -501,13 +501,13 @@ async function lookup(mode, query, more = false) {
     if (version === lookupVersion) btn.disabled = false;
   }
 }
-async function add(song, btn, link) {
+async function add(song, btn, mode, query) {
   btn.disabled = true;
   try {
-    await api("add", { id, ...song });
-    if (link && btn.isConnected) {
+    await api("add", { id, ...song, mode });
+    if (mode === "link" && btn.isConnected) {
       const input = $("#search input");
-      if (input.value.trim() === link) input.value = "";
+      if (input.value.trim() === query) input.value = "";
       $("#hits").replaceChildren();
     }
     await sync();
@@ -580,7 +580,7 @@ async function sync() {
     room.queue.filter((s) => s.uid === state.user.id).length +
     (room.host ? " • Sem limite" : "/2");
   const item = (s) =>
-    `<div class="grow"><strong>${title(s)}</strong><div class="person">${avatar(s)}${esc(s.name)}</div></div>`;
+    `<div class="grow"><strong>${title(s)}</strong><div class="person">${avatar(s)}${esc(s.name)}${s.karaoke ? '<span class="karaokeTag">Karaokê</span>' : ""}</div></div>`;
   $("#now").innerHTML = first
     ? `<div class="meta"><b>No topo da fila</b>${room.host ? `<button class="outline" onclick="skip(${first.id})">${icon("skip-forward")} Pular</button>` : ""}</div>${item(first)}<hr style="margin:22px 0;border:1px solid #eee">`
     : "";

@@ -24,7 +24,15 @@ globalThis.fetch = async (url) => {
       {
         id,
         status: { embeddable: true },
-        snippet: { title: "Teste", channelTitle: "Canal de teste" },
+        snippet: {
+          title:
+            id === "Karaoke0001"
+              ? "Teste KARAOKÊ"
+              : id === "Karaoke0002"
+                ? "Karaoke Version"
+                : "Teste",
+          channelTitle: "Canal de teste",
+        },
       },
     ],
   });
@@ -225,6 +233,58 @@ test("permissões, fila concorrente e encerramento", async (t) => {
   await guest("add", { ...other, ...again });
   assert.equal((await guest("room", other)).queue[0].video, song.video);
   assert.equal(calls.length, 2);
+  await t.test(
+    "prioridade estável antes do telão, na contagem e ao avançar",
+    async () => {
+      const host = session();
+      await host("login", { name: "Caio" });
+      const group = await host("create", {
+        name: "Prioridade",
+        password: "1234",
+      });
+      const { token } = await host("tv-link", group);
+      const queue = async () => (await host("room", group)).queue;
+      const add = (row, mode) => host("add", { ...group, ...row, mode });
+      const [accent] = await host("link", {
+        ...group,
+        query: "youtu.be/Karaoke0001",
+      });
+      const [plain] = await host("link", {
+        ...group,
+        query: "youtu.be/Karaoke0002",
+      });
+      await add({ ...direct, title: "karaoke", karaoke: 1 }, "video");
+      await add(song, "search");
+      const [karaoke, normal] = await queue();
+      assert.equal(karaoke.karaoke, 1);
+      assert.equal(normal.karaoke, 0);
+      assert.ok(karaoke.id > normal.id);
+      await host("remove", { ...group, song: karaoke.id }, 409);
+      await host("skip", { ...group, song: karaoke.id });
+      assert.equal((await tv("display", { token })).song.id, normal.id);
+      await add(direct, "link");
+      await add(accent, "link");
+      await add(plain, "history");
+      await add(accent, "video");
+      const rows = await queue();
+      assert.deepEqual(
+        rows.map((r) => r.video),
+        [normal.video, accent.video, plain.video, accent.video, direct.video],
+      );
+      assert.deepEqual(
+        rows.map((r) => r.karaoke),
+        [0, 1, 1, 1, 0],
+      );
+      assert.equal((await tv("display", { token })).song.id, normal.id);
+      const ended = { token, song: normal.id };
+      assert.equal((await tv("ended", ended)).song.id, rows[1].id);
+      assert.equal((await tv("ended", ended)).song.id, rows[1].id);
+      await host("remove", { ...group, song: rows[4].id });
+      await host("skip", { ...group, song: rows[1].id });
+      assert.equal((await tv("display", { token })).song.id, rows[2].id);
+      await host("close", group);
+    },
+  );
   await t.test(
     "remoção respeita autoria, grupo, ordem e música no palco",
     async () => {

@@ -380,6 +380,7 @@ export function createCatalog(db, key, request = fetch) {
   });
   return {
     video,
+    isKaraokeResult: (id) => !!publicVideo(id),
     search,
     find,
     stats,

@@ -416,6 +416,19 @@ iframe {
   color: #a11d3d;
   background: #fff0f3;
 }
+.karaokeTag {
+  background: #eee7ff;
+  color: #503287;
+  border-radius: 12px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 750;
+  flex: none;
+}
+#queue .person,
+#now .person {
+  flex-wrap: wrap;
+}
 .removeSong:hover {
   background: #ffdce5;
 }

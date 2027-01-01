@@ -36,6 +36,26 @@ const run = (q, ...a) => db.prepare(q).run(...a),
   one = (q, ...a) => db.prepare(q).get(...a),
   all = (q, ...a) => db.prepare(q).all(...a);
 const hash = (pass, salt) => promisify(scrypt)(pass, salt, 32);
+const queueOrder = "s.on_stage desc, s.karaoke desc, s.id asc";
+const queueHead = `select s.id from songs s where s.room=? order by ${queueOrder} limit 1`;
+function karaokeTitle(title) {
+  return /karaok[eêé]/iu.test(title.normalize("NFC"));
+}
+// Preserve the song already announced by a connected TV when upgrading.
+if (!all("pragma table_info(songs)").some((c) => c.name === "karaoke")) {
+  db.exec(`begin;
+    alter table songs add column karaoke integer not null default 0;
+    alter table songs add column on_stage integer not null default 0;
+    update songs set on_stage=1 where id in
+      (select min(id) from songs where room in (select room from displays) group by room);`);
+  for (const song of all("select id,title from songs"))
+    if (karaokeTitle(song.title))
+      run("update songs set karaoke=1 where id=?", song.id);
+  db.exec("commit");
+}
+db.exec(
+  "create index if not exists songs_queue on songs(room,on_stage desc,karaoke desc,id)",
+);
 function issueCode(room) {
   run("delete from tv_codes where expires<=?", Date.now());
   const expires = Date.now() + 5 * 60_000;
@@ -176,7 +196,7 @@ function advance(id, song, completed = false) {
   db.exec("begin");
   try {
     const current = one(
-      "delete from songs where id=? and id=(select min(id) from songs where room=?) returning uid,video,title",
+      `delete from songs where id=? and id=(${queueHead}) returning uid,video,title`,
       song,
       id,
     );
@@ -350,13 +370,14 @@ async function api(req, res, path) {
       return { image, local: false };
     }
     if (path === "ended") advance(display.room, b.song, true);
-    return {
-      song:
-        one(
-          "select s.id,s.video,s.title,u.name,u.photo from songs s join users u on u.id=s.uid where s.room=? order by s.id limit 1",
-          display.room,
-        ) || null,
-    };
+    const current = one(
+      `select s.id,s.video,s.title,s.on_stage,u.name,u.photo from songs s join users u on u.id=s.uid where s.id=(${queueHead})`,
+      display.room,
+    );
+    if (!current) return { song: null };
+    const { on_stage, ...song } = current;
+    if (!on_stage) run("update songs set on_stage=1 where id=?", song.id);
+    return { song };
   }
   check(user, "Entre novamente.", 401);
   const uid = user.id;
@@ -408,7 +429,7 @@ async function api(req, res, path) {
       host,
       people: one("select count(*) n from members where room=?", id).n,
       queue: all(
-        "select s.*,u.name,u.photo from songs s join users u on u.id=s.uid where room=? order by s.id",
+        `select s.*,u.name,u.photo from songs s join users u on u.id=s.uid where room=? order by ${queueOrder}`,
         id,
       ),
     };
@@ -442,7 +463,7 @@ async function api(req, res, path) {
       "Você só pode remover seus próprios pedidos.",
     );
     const removed = run(
-      "delete from songs where room=? and id=? and id>(select min(id) from songs where room=?)",
+      `delete from songs where room=? and id=? and id<>(${queueHead})`,
       id,
       b.song,
       id,
@@ -498,12 +519,16 @@ async function api(req, res, path) {
     "Você já tem duas músicas na fila.",
     409,
   );
+  const karaoke =
+    karaokeTitle(title) ||
+    (b.mode === "search" && catalog.isKaraokeResult(b.video));
   run(
-    "insert into songs(room,uid,video,title) values(?,?,?,?)",
+    "insert into songs(room,uid,video,title,karaoke) values(?,?,?,?,?)",
     id,
     uid,
     b.video,
     title,
+    Number(karaoke),
   );
   return {};
 }

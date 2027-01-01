@@ -58,6 +58,8 @@ Em **Usar o link direto**, o anfitrião também pode abrir o player no computado
 
 ## Escolher música
 
+Pedidos da aba **Karaokê** têm prioridade. Nas demais abas, a prioridade se aplica quando o título do vídeo indica karaokê. O selo **Karaokê** identifica esses pedidos. Dentro de cada categoria, vale a ordem de chegada. Assim que o telão recebe o pedido para iniciar a contagem, ele permanece no palco até terminar ou ser pulado pelo anfitrião.
+
 O ícone de lixeira ao lado de cada pedido em espera permite removê-lo após confirmação. O anfitrião pode remover qualquer pedido em espera. Convidados podem remover apenas os próprios. A remoção libera a vaga e não registra uma apresentação. Para avançar a música no topo, apenas o anfitrião pode usar **Pular**.
 
 - **Karaokê** consulta primeiro o catálogo compartilhado pelos grupos. Aceita partes do título ou do nome do canal, em qualquer ordem, sem distinguir acentos ou maiúsculas. O Sing King tem prioridade. Uma busca já feita nas últimas 24 horas ou com pelo menos três correspondências locais dispensa a consulta ao YouTube. Se houver poucos resultados, o app tenta completar a lista no YouTube e mantém as opções locais em caso de falha.
